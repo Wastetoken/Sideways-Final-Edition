@@ -1,0 +1,143 @@
+{
+  "game/src/ground95.js": {
+    "variants": {
+      "a282f06de42f7f6812aed6c072495b4d8060b0ab78f36f45a575a0869a4c29e9": {
+        "file": "Sideways-Combined-Payload/ground95.js",
+        "sha256": "004636273a20d233830b3b6c40ba0e507f4dfc0e620a6e78dfbf75a5075e492a"
+      }
+    }
+  },
+  "game/src/grass95.js": {
+    "variants": {
+      "1fdae8a50fbce1073534ee3e4af72e45471521007577cda4d179a3a91fa12c1f": {
+        "file": "Sideways-Combined-Payload/grass95.js",
+        "sha256": "91fefcc38eec06494b258a30c995237f4248a55487ab9d699bad9746f87b915f"
+      }
+    }
+  },
+  "game/src/physics.js": {
+    "variants": {
+      "e672ea650a4785db8ddeadb059d10d2c886e5457dc15243eb59e2deb1d8ac221": {
+        "file": "Sideways-Combined-Payload/physics.js",
+        "sha256": "7e498fd117e0cc6ae1b786cf6b473031100f57022953a0a43404ee01dca7fcfa"
+      }
+    }
+  },
+  "game/src/game.js": {
+    "variants": {
+      "16e5e00fdff05ac0bdbbcff62a1baaeafa36de1b969001e6596bd4ba03bc99a1": {
+        "file": "Sideways-Combined-Payload/game.js",
+        "sha256": "f0fbafe2d8f7c9f987ba9bbf8b5aa6bf6a60ac3d230d153943b480cf80ba87b1"
+      }
+    }
+  },
+  "game/src/render3d.js": {
+    "variants": {
+      "b3099effe7a4d5404880f1714f35ad2b72b6e44613d4aa270b6faa14d9381eb4": {
+        "file": "Sideways-Combined-Payload/render3d.js",
+        "sha256": "8b36de4be5fd85d98627b5b6703a14f3b9f078c653c11e5ba2f4bc083c390744"
+      },
+      "06f42a0bd21c59b0b12a2ecf526c67b3cf38a4e5b9aeec67ccbb41c61e43c5a5": {
+        "file": "Sideways-Combined-Payload/render3d.js",
+        "sha256": "8b36de4be5fd85d98627b5b6703a14f3b9f078c653c11e5ba2f4bc083c390744"
+      }
+    }
+  },
+  "game/src/e46Lights.js": {
+    "variants": {
+      "missing": {
+        "file": "Sideways-Combined-Payload/e46Lights.js",
+        "sha256": "74eca56f89bcd2d21ee12a60a081fa1005c460313a6d2c9224d7f6e0b39e797b"
+      }
+    }
+  },
+  "game/src/chevelleGlass.js": {
+    "variants": {
+      "missing": {
+        "file": "Sideways-Combined-Payload/chevelleGlass.js",
+        "sha256": "000841686a0bb00684109e6f19e69edfae502567739970da5e46255892b79483"
+      }
+    }
+  },
+  "game/src/modularCars.js": {
+    "variants": {
+      "44b3b6d42b07bf188eb311fb1bb9894134e3beb75b8793751e7c2b35f318b839": {
+        "file": "Sideways-Combined-Payload/modularCars.js",
+        "sha256": "1ff70075ae516b3df6563fe5784aaf7abd356978af97da3ae345caddce8155b4"
+      },
+      "f382f1cc2543fabf0d1d9040ee8a55bd175c051b935f12912f910ba89af774f7": {
+        "file": "Sideways-Combined-Payload/modularCars.js",
+        "sha256": "1ff70075ae516b3df6563fe5784aaf7abd356978af97da3ae345caddce8155b4"
+      },
+      "bf873630802811bbee7243047b21b81bb738fe66744b86ea946c6a6502478624": {
+        "file": "Sideways-Combined-Payload/modularCars.js",
+        "sha256": "1ff70075ae516b3df6563fe5784aaf7abd356978af97da3ae345caddce8155b4"
+      }
+    }
+  },
+  "game/src/progression.js": {
+    "variants": {
+      "3537ffa462598285e8afe6823a6d61424d96fd2cc7f2c04d8eabff0b155a41e0": {
+        "file": "Sideways-Combined-Payload/progression-original.js",
+        "sha256": "da94d881e00324bf7334189fe9901fcf6435e3d130da91df2d62d1c7eecd6c0d"
+      },
+      "e22649606285421b1ec99eff5cace6f95d3431fda5f012a538cbf7d7fe1a46c2": {
+        "file": "Sideways-Combined-Payload/progression-original.js",
+        "sha256": "da94d881e00324bf7334189fe9901fcf6435e3d130da91df2d62d1c7eecd6c0d"
+      },
+      "f4443ad8bbb475f8d39b8690e7f62ca94dbfb5e0e403e9b97073b2f4dd12f64e": {
+        "file": "Sideways-Combined-Payload/progression-widebody.js",
+        "sha256": "75e686702ef2e6832d9a1ebed5c1d8374621ed65886e19f8baef56e493827d62"
+      },
+      "f1883148882374582d900e406bdd7267c778c95c21b0dc060b5e5702e895b07b": {
+        "file": "Sideways-Combined-Payload/progression-widebody.js",
+        "sha256": "75e686702ef2e6832d9a1ebed5c1d8374621ed65886e19f8baef56e493827d62"
+      }
+    }
+  },
+  "game/src/warehouseMenu.js": {
+    "variants": {
+      "dea1a99e45d227cf862d31535bd758715dd1a54f27df341d25c1b5fdb4cc9a5f": {
+        "file": "Sideways-Combined-Payload/warehouseMenu.js",
+        "sha256": "276b7508e96ed3a1a015d8d7c95c47eca15605718b904a339a34c9a51118fdc9"
+      },
+      "c0613eda17debaead24953d06928177de7350adc43e7b6f63f9a3e62e32a5e76": {
+        "file": "Sideways-Combined-Payload/warehouseMenu.js",
+        "sha256": "276b7508e96ed3a1a015d8d7c95c47eca15605718b904a339a34c9a51118fdc9"
+      },
+      "52a9d263ef519ae69aa5a349c1344e62e46ed807bcbcfc7a49684b157b633e4d": {
+        "file": "Sideways-Combined-Payload/warehouseMenu.js",
+        "sha256": "276b7508e96ed3a1a015d8d7c95c47eca15605718b904a339a34c9a51118fdc9"
+      },
+      "42f82d9c52fd36b921cfa1aba9593914f32bb71c75f8a6aef83fd9ef30f5f0cc": {
+        "file": "Sideways-Combined-Payload/warehouseMenu.js",
+        "sha256": "276b7508e96ed3a1a015d8d7c95c47eca15605718b904a339a34c9a51118fdc9"
+      },
+      "8fe0bb603172a54ccbcfe8edd44321c0646d56913274105519fa90f38a2d3cae": {
+        "file": "Sideways-Combined-Payload/warehouseMenu.js",
+        "sha256": "276b7508e96ed3a1a015d8d7c95c47eca15605718b904a339a34c9a51118fdc9"
+      }
+    }
+  },
+  "game/src/models/e46-modular.glb": {
+    "variants": {
+      "df62e035bbd0f2f49d5a16419acaead7629fdafa9037aecf8628d7fba964960d": {
+        "file": "Sideways-Combined-Payload/e46-modular.delta",
+        "sha256": "34c51de93ce52ce94c4f2a30317f2cabf9b809734bb6b4a3318e27f0cfeb264b",
+        "delta": {
+          "old_bin_offset": 197108,
+          "common": 59873228,
+          "new_header_length": 536632
+        }
+      }
+    }
+  },
+  "game/src/mapmaker.js": {
+    "variants": {
+      "d8be789adc3bf81ef245c2e0fc22e6c753ddf67b40513f09fe47418f469c9bb5": {
+        "file": "Sideways-Combined-Payload/mapmaker.js",
+        "sha256": "69d8704180640396f2e49236fa3e12d312510036b5aabd7117dc52aaa80cad62"
+      }
+    }
+  }
+}

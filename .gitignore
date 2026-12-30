@@ -1,0 +1,16 @@
+# Test artifacts
+output/
+
+# Patch installer payloads and pre-update backups
+payload/
+Sideways-Combined-Payload/
+Sideways-Combined-Backup/
+Sideways-E46-Haruna-Backup/
+Sideways-Garage-Backup/
+
+# Python / OS / Node
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+Thumbs.db

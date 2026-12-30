@@ -1,0 +1,3 @@
+Source: https://github.com/AskAlice/threejs-worldgen
+Revision: 625146fb58354c77fe884b4553c6bb0583c331ad
+Apache-2.0. Modified for Sideways: TypeScript transpiled to JavaScript and geometry-only imports redirected. Original source included in upstream-source/.

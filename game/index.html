@@ -1,0 +1,942 @@
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Sideways Drift</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111318'/%3E%3Cpath d='M7 24L25 8M7 16L16 8M16 24L25 16' stroke='%23cdb185' stroke-width='3'/%3E%3C/svg%3E"><script type="importmap">{"imports": {"three": "./vendor/three.js", "https://esm.sh/@dimforge/rapier3d-compat@0.21.0": "./vendor/rapier.js", "https://esm.sh/three-mesh-bvh@0.10.0?deps=three@0.187.0": "./vendor/index.js", "https://esm.sh/three@0.187.0": "./vendor/three.js", "https://esm.sh/three@0.187.0/examples/jsm/environments/RoomEnvironment.js": "./vendor/RoomEnvironment.js", "https://esm.sh/three@0.187.0/examples/jsm/loaders/DRACOLoader.js": "./vendor/DRACOLoader.js", "https://esm.sh/three@0.187.0/examples/jsm/loaders/GLTFLoader.js": "./vendor/GLTFLoader.js", "https://esm.sh/three@0.187.0/examples/jsm/objects/Reflector.js": "./vendor/Reflector.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/BokehPass.js": "./vendor/BokehPass.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/EffectComposer.js": "./vendor/EffectComposer.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/OutputPass.js": "./vendor/OutputPass.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/RenderPass.js": "./vendor/RenderPass.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/SMAAPass.js": "./vendor/SMAAPass.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/ShaderPass.js": "./vendor/ShaderPass.js", "https://esm.sh/three@0.187.0/examples/jsm/postprocessing/UnrealBloomPass.js": "./vendor/UnrealBloomPass.js"}}</script><style>
+/* HWI-27 — Instrument Interface System theme for SIDEWAYS DRIFT.
+   Warm machined-metal aesthetic: brass accent, green-phosphor LCDs,
+   engraved mono micro-labels, push-buttons with mechanical travel.
+   Game layout / IDs untouched. */
+:root{
+  color-scheme:dark;
+  --bg:#0b0d0e; --panel:#171a1c; --panel2:#202426;
+  --edge:#353b3d; --edge-hi:#596164;
+  --ink:#d8dcda; --ink2:#c1c8c4; --muted:#737c7d; --dim:#42494a; --faint:#596361;
+  --accent:#d6a65d; --accent-deep:#a27d46; --cyan:#79c7d0; --grn:#9cbd83; --red:#d47d69;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:Inter,ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+}
+*{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html{ scroll-behavior:smooth; }
+html,body{ margin:0; padding:0; }
+body{
+  background:radial-gradient(ellipse at 58% -18%,#252a2b 0,#111415 42%,#090b0c 100%);
+  background-color:#090b0c; color:var(--ink); font-family:var(--sans);
+  text-align:left; min-height:100vh;
+}
+button,input{ font:inherit; } button{ color:inherit; }
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{ outline:2px solid var(--cyan); outline-offset:3px; }
+::selection{ background:rgba(214,166,93,.35); color:#fff; }
+::-webkit-scrollbar{ width:8px; height:8px; }
+::-webkit-scrollbar-track{ background:transparent; }
+::-webkit-scrollbar-thumb{ background:#2b3232; border-radius:99px; border:2px solid #0b0d0e; }
+[hidden]{ display:none !important; }
+
+.screen{ position:fixed; inset:0; overflow:hidden; }
+#screen-menu{ overflow:hidden; padding:0; background:#090b0c; }
+.menu-bg{ position:absolute; inset:0;
+  background:linear-gradient(rgba(9,11,12,.62),rgba(9,11,12,.93)),url("src/menu-bg.png") center 30%/cover no-repeat,radial-gradient(1200px 600px at 50% -10%,#252a2b 0%,#090b0c 60%);
+  background-color:#090b0c; }
+.menu-bg::after{ content:""; position:absolute; inset:0;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 2px,transparent 2px 5px); pointer-events:none; }
+.mstage{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:20px; overflow-y:auto; }
+.mtitle{ font-size:10px; font-family:var(--mono); color:var(--accent); letter-spacing:.17em; text-transform:uppercase; font-weight:400; }
+.mhead{ display:flex; align-items:center; gap:18px; }
+.mhead h2{ margin:0; font-weight:650; font-size:clamp(26px,5vw,44px); letter-spacing:-.04em; color:#e5e7e3; }
+.arrow{ width:64px; height:64px; border-radius:50%; border:1px solid #596261; color:#c9cfc9; font-size:30px; font-weight:700; cursor:pointer; line-height:1; flex:none;
+  background:conic-gradient(from 225deg,#171b1c,#59615e 14%,#252b2b 29%,#0c0f10 50%,#444c49 75%,#15191a);
+  box-shadow:0 7px 12px rgba(0,0,0,.7),inset 0 1px 2px rgba(255,255,255,.5),inset 0 -5px 8px rgba(0,0,0,.8); transition:filter .12s; }
+.arrow:hover{ filter:brightness(1.15); }
+.arrow.ghost{ visibility:hidden; }
+.btn.big{ font-size:20px; padding:16px 54px; border-radius:6px; letter-spacing:.1em; }
+.tagline{ color:var(--muted); font-weight:700; letter-spacing:.15em; font-size:11px; font-family:var(--mono); text-transform:uppercase; }
+.trow{ display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+.mpanel{ background:linear-gradient(145deg,#202526,#141819 65%,#101314); border:1px solid #3a4243; border-radius:7px; padding:14px 16px; min-width:min(420px,86vw);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 -3px 8px rgba(0,0,0,.5),0 8px 24px rgba(0,0,0,.5); }
+.mpanel h3{ margin:0 0 10px; font-size:9px; font-family:var(--mono); text-transform:uppercase; letter-spacing:.15em; color:#8e9996; font-weight:400;
+  border-bottom:1px solid #333b3b; padding-bottom:10px; text-align:center; }
+.hint{ color:var(--muted); font-size:12px; }
+/* GARAGE: walkable 3D showroom. Canvas fills the screen; HUD floats. */
+#mGarage{ justify-content:flex-start; gap:8px; padding:calc(10px + env(safe-area-inset-top)) 8px 0; }
+#mGarage>#gTop,#mGarage>#gTools,#mGarage>#gPrompt,#mGarage>#gHint,#mGarage>#gRow{ position:relative; z-index:1; }
+#garageCv{ position:absolute; inset:0; width:100%; height:100%; cursor:none; } /* crosshair is the cursor (car room) */
+#mGarage.tracks #garageCv{ cursor:default; } /* track room: parked camera, cursor works for the buttons */
+#gTop{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center;
+  background:linear-gradient(145deg,#202526,#141819 65%,#101314); border:1px solid #3a4243; border-radius:7px; padding:8px 14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 8px 24px rgba(0,0,0,.5); }
+/* secondary tool strip: icon buttons + garage volume, single scrollable row */
+#gTools{ display:flex; gap:8px; align-items:center; justify-content:safe center; flex-wrap:nowrap; overflow-x:auto; max-width:min(94vw,560px);
+  background:linear-gradient(145deg,#1b1f20,#121516 65%,#0e1112); border:1px solid #333b3b; border-radius:7px; padding:6px 10px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 8px 20px rgba(0,0,0,.5); scrollbar-width:none; }
+#gTools::-webkit-scrollbar{ display:none; }
+#gTools .btn.small{ flex:none; min-height:34px; padding:6px 8px; font-size:9px; }
+/* volume popup: hidden slider that drops down from the volume button */
+#gTools{ position:relative; overflow:visible; }
+#volPop,#gfxPop{ position:absolute; left:50%; top:calc(100% + 8px); transform:translateX(-50%); z-index:5;
+  display:flex; align-items:center; gap:8px; padding:8px 12px; white-space:nowrap;
+  background:linear-gradient(145deg,#1b1f20,#121516 65%,#0e1112); border:1px solid #333b3b; border-radius:7px;
+  box-shadow:0 8px 20px rgba(0,0,0,.6); font-family:var(--mono); font-size:10px; color:var(--muted); }
+#volPop input{ width:140px; accent-color:var(--accent); }
+#garageVolVal{ flex:none; }
+@media (max-width:420px){
+  #gTools{ gap:5px; padding:4px 6px; }
+  #gTools .btn.small{ min-height:32px; padding:5px 7px; font-size:8px; }
+  #volPop input{ width:110px; }
+}
+#xhair{ position:absolute; left:50%; top:50%; width:10px; height:10px; margin:-5px 0 0 -5px;
+  border:2px solid rgba(216,220,218,.85); border-radius:50%; pointer-events:none; z-index:1;
+  box-shadow:0 0 6px #000; transition:transform .12s,border-color .12s,box-shadow .12s; }
+#xhair.hot{ border-color:var(--accent); transform:scale(1.5); box-shadow:0 0 10px rgba(214,166,93,.5); }
+/* prompt: LCD status readout with scanlines */
+#gPrompt{ position:relative; overflow:hidden; margin-top:auto; background:#08100f; border:5px solid #303737; border-radius:4px;
+  box-shadow:inset 0 0 0 1px #050707,inset 0 0 24px #000,0 2px 3px #000;
+  padding:9px 14px; font-weight:400; font-size:12px; font-family:var(--mono); color:#a5c9a2; text-shadow:0 0 7px rgba(143,201,139,.25);
+  max-width:min(560px,92vw); text-align:center; }
+#gPrompt::after{ content:""; position:absolute; inset:0; pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.03) 0 1px,transparent 1px 3px); }
+#gPrompt b{ color:var(--cyan); font-weight:400; }
+#gHint{ font-size:9px; font-family:var(--mono); text-transform:uppercase; letter-spacing:.12em; color:#596361; }
+/* track-room HUD: selection happens in 3D, this is just the chrome */
+#tHud{ position:absolute; inset:0; z-index:4; pointer-events:none; display:flex; flex-direction:column; align-items:center; }
+#tHud[hidden]{ display:none; }
+#tNameRow{ margin-top:calc(64px + env(safe-area-inset-top)); background:rgba(8,12,11,.72); border:1px solid #3a4243; border-radius:7px; padding:8px 22px; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+#tTrackName{ font-size:clamp(22px,4.5vw,34px); font-weight:650; letter-spacing:-.02em; color:#e5e7e3; text-transform:uppercase; }
+#tRow{ margin-top:auto; margin-bottom:calc(86px + env(safe-area-inset-bottom)); display:flex; gap:14px; align-items:center; pointer-events:auto; }
+#tRace{ font-size:18px; padding:14px 34px; }
+#tHud .arrow{ width:76px; height:76px; font-size:36px; background:rgba(20,24,25,.85); }
+#tBack{ position:absolute; top:calc(64px + env(safe-area-inset-top)); left:10px; pointer-events:auto; }
+/* Records drawer */
+#eventPanel{ position:absolute; z-index:6; top:calc(110px + env(safe-area-inset-top)); right:8px; width:min(78vw,300px); max-height:62vh; overflow-y:auto;
+  background:rgba(10,13,14,.94); border:1px solid #3a4243; border-radius:7px; padding:10px; display:flex; flex-direction:column; gap:10px; }
+#eventPanel[hidden]{ display:none; }
+#gRow{ padding-bottom:10px; }
+.plate{ text-align:center; }
+.plate b{ font-size:27px; font-weight:650; letter-spacing:-.03em; color:#e5e7e3; }
+.plate span{ display:block; color:var(--cyan); font-weight:400; font-size:10px; font-family:var(--mono); letter-spacing:.15em; text-transform:uppercase; margin-top:5px; }
+.plate p{ color:#8e9897; font-size:12px; line-height:1.7; margin:8px 0 0; max-width:440px; }
+.spec{ display:flex; gap:14px; justify-content:center; margin-top:8px; font-size:12px; color:var(--muted); font-weight:700; }
+.spec i{ display:inline-block; width:70px; height:6px; background:#101415; border:1px solid #2b3232; border-radius:3px; margin-left:6px; vertical-align:middle; overflow:hidden; }
+.spec i b{ display:block; height:100%; background:linear-gradient(90deg,var(--accent-deep),var(--accent)); }
+.dots{ display:flex; gap:8px; }
+.dots i{ width:10px; height:10px; border-radius:50%; background:#2b3232; }
+.dots i.on{ background:var(--accent); box-shadow:0 0 10px rgba(214,166,93,.5); }
+/* mission picker: license cards */
+#missionPicker{ gap:8px; }
+.mscard{ background:linear-gradient(145deg,#202526,#141819 68%,#101314); border:1px solid #333b3b; border-radius:7px; padding:12px 14px;
+  min-width:150px; max-width:210px; cursor:pointer; text-align:left; color:var(--ink); font-family:inherit;
+  box-shadow:inset 0 1px rgba(255,255,255,.05),0 8px 20px rgba(0,0,0,.4); transition:border-color .13s,transform .13s; }
+.mscard:hover{ border-color:#596164; }
+.mscard:active{ transform:translateY(2px); }
+.mscard b{ font-size:12px; font-weight:650; color:#cbd1cd; }
+.mscard small{ display:block; color:#687270; font-size:10px; font-family:var(--mono); margin-top:5px; line-height:1.5; }
+.mscard .med{ display:block; font-size:10px; font-weight:400; margin-top:6px; font-family:var(--mono); color:#aab3ae; }
+.mscard .best{ display:block; font-size:10px; font-weight:400; color:var(--accent); margin-top:3px; font-family:var(--mono); }
+.mscard.on{ border-color:var(--accent-deep); box-shadow:0 0 14px rgba(214,166,93,.18),0 8px 20px rgba(0,0,0,.4); }
+.seg{ display:flex; border:1px solid #394141; background:#121718; border-radius:4px; overflow:hidden; flex:none; padding:3px; gap:3px; }
+.seg button{ background:transparent; border:1px solid transparent; border-radius:3px; color:#aab3ae; font-weight:400; padding:9px 18px; cursor:pointer; font-size:9px; letter-spacing:.1em; font-family:var(--mono); text-transform:uppercase; transition:all .12s; }
+.seg button:hover{ color:#e5e7e3; }
+.seg button.on{ border-color:var(--accent-deep); color:#e4c18a; background:#1a1510; }
+.seg button{ flex:1 1 0; white-space:nowrap; }
+@media (max-width:800px){
+  .seg{ max-width:94vw; }
+  .seg button{ padding:9px 10px; font-size:8px; }
+}
+.cline{ color:var(--cyan); font-weight:400; letter-spacing:.15em; font-size:10px; font-family:var(--mono); text-transform:uppercase; }
+.logo{ font-weight:650; font-size:clamp(34px,6vw,64px); letter-spacing:-.04em; line-height:.95; color:#e5e7e3; }
+.logo em{ color:var(--accent); font-style:normal; }
+#gameLogo{ width:min(400px,78vw); height:auto; display:block; margin:2px 0 4px;
+  filter:drop-shadow(0 4px 18px rgba(0,0,0,.7)); }
+.row{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+/* push-buttons with mechanical travel */
+.btn{ min-height:43px; border:1px solid #515b59; border-radius:5px; padding:10px 16px; cursor:pointer;
+  font-size:10px; font-family:var(--mono); letter-spacing:.07em; text-transform:uppercase; color:#d4d9d3; text-shadow:0 1px #000;
+  background:linear-gradient(180deg,#626b67 0,#343c3a 38%,#222827 100%);
+  box-shadow:0 4px 0 #0a0d0d,0 5px 6px rgba(0,0,0,.6),inset 0 1px rgba(255,255,255,.45),inset 0 -2px 3px rgba(0,0,0,.5);
+  transition:transform .06s,box-shadow .06s,filter .12s; }
+.btn:hover{ filter:brightness(1.13); }
+.btn:active{ transform:translateY(3px); box-shadow:0 1px 0 #090c0c,0 2px 3px rgba(0,0,0,.6),inset 0 1px rgba(255,255,255,.35); }
+.btn:disabled{ opacity:.55; cursor:wait; }
+.btn.primary{ background:linear-gradient(#a17a42,#574326 50%,#302719); border-color:#a18454; color:#f2e3c2; }
+.btn.ghost{ background:#151a1b; border-color:#394141; color:#aab3ae; box-shadow:0 4px 0 #0a0d0d,0 5px 6px rgba(0,0,0,.5),inset 0 1px rgba(255,255,255,.06); }
+.btn.on{ border-color:var(--accent-deep); color:#e4c18a; }
+.btn.small{ min-height:38px; padding:7px 11px; font-size:9px; }
+#boardList{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+#boardList li{ display:flex; justify-content:space-between; background:#0e1212; border:1px solid #333b3b; border-radius:3px; padding:8px 12px; font-family:var(--mono); font-size:11px; }
+#boardList li b{ color:#a2aaa4; font-weight:400; }
+#boardList li span{ color:var(--accent); font-weight:400; }
+.dim{ color:var(--muted); }
+#loadMsg{ color:var(--accent); font-weight:400; min-height:22px; font-family:var(--mono); font-size:11px; letter-spacing:.08em; }
+
+/* GAME */
+#screen-game{ background:#000; }
+#gameCanvas{ position:absolute; inset:0; }
+#gameCanvas3d{ position:absolute; inset:0; width:100%; height:100%; touch-action:none; }
+#hud{ position:absolute; top:0; left:0; right:0; padding:10px 12px; display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; z-index:5; }
+#hud .box{ pointer-events:auto; background:linear-gradient(145deg,#1b1f20,#101314); border:1px solid #3a4243; border-radius:7px; padding:8px 12px;
+  box-shadow:0 8px 20px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.05); }
+#hud .box .dim{ font-family:var(--mono); text-transform:uppercase; letter-spacing:.15em; font-size:9px !important; color:#5e6968 !important; }
+/* score: LCD readout */
+#hud .box:last-child{ background:#08100f; border:3px solid #303737; box-shadow:inset 0 0 0 1px #050707,inset 0 0 18px #000,0 2px 3px #000; }
+#scoreEl{ font-size:26px; font-weight:400; font-family:var(--mono); letter-spacing:-.02em; color:#d8d8c7; text-shadow:0 0 8px rgba(214,166,93,.25); }
+@keyframes pulse{ 50%{ transform:scale(1.08);} }
+#hudPops{ position:absolute; top:64px; right:12px; z-index:5; display:flex; flex-direction:column; gap:2px; align-items:flex-end; pointer-events:none; }
+#carPops{ position:absolute; left:50%; bottom:170px; transform:translateX(-50%); z-index:5; display:flex; flex-direction:column-reverse; gap:2px; align-items:center; pointer-events:none; }
+.score-pop{ font-size:12px; font-weight:400; font-family:var(--mono); color:var(--grn); text-shadow:0 1px 4px #000; line-height:1.2; animation:popRise 1.2s ease-out forwards; white-space:nowrap; }
+.score-pop.old{ opacity:.5; }
+@keyframes popRise{ 0%{ opacity:0; transform:translateY(8px); } 12%{ opacity:1; transform:translateY(0); } 100%{ opacity:0; transform:translateY(-22px); } }
+#countEl{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:96px; font-weight:650; font-family:var(--mono); color:#e5e7e3; text-shadow:0 0 30px rgba(214,166,93,.5); pointer-events:none; z-index:6; }
+#splash{ position:absolute; left:0; right:0; top:34%; text-align:center; font-size:44px; font-weight:650; font-family:var(--mono); letter-spacing:-.02em; color:#e5e7e3; text-shadow:0 0 24px rgba(214,166,93,.5),0 3px 8px #000; pointer-events:none; z-index:6; opacity:0; }
+#splash.show{ animation:splashPop 1.25s ease-out; }
+#splash.bank{ color:var(--grn); text-shadow:0 0 26px rgba(156,189,131,.7),0 3px 8px #000; }
+#splash.bad{ color:var(--red); text-shadow:0 0 26px rgba(212,125,105,.7),0 3px 8px #000; }
+#splash.gold{ color:var(--accent); text-shadow:0 0 26px rgba(214,166,93,.7),0 3px 8px #000; }
+#splash.line{ color:var(--cyan); text-shadow:0 0 26px rgba(121,199,208,.7),0 3px 8px #000; }
+@keyframes splashPop{ 0%{ opacity:0; transform:scale(.4); } 14%{ opacity:1; transform:scale(1.12); } 26%{ transform:scale(1); } 72%{ opacity:1; transform:scale(1); } 100%{ opacity:0; transform:scale(1.06) translateY(-14px); } }
+#arcadeEl{ font-size:20px; font-weight:400; color:#d8d8c7; font-family:var(--mono); }
+#arcadeEl.low{ color:var(--red); animation:pulse 1s infinite; }
+#gameBtns{ position:absolute; left:12px; bottom:12px; z-index:6; display:flex; gap:8px; }
+#touch{ position:absolute; left:0; right:0; bottom:max(20px,env(safe-area-inset-bottom)); z-index:6; pointer-events:none; -webkit-touch-callout:none; display:none; }
+body.touch-drive #touch{ display:block; }
+#screen-game{ user-select:none; -webkit-user-select:none; }
+#screen-game input,#screen-game textarea{ user-select:text; -webkit-user-select:text; }
+#screen-game canvas{ -webkit-touch-callout:none; }
+#touch .tcluster{ position:absolute; bottom:0; display:flex; gap:8px; align-items:flex-end; pointer-events:auto; touch-action:none; }
+#touch .tleft{ left:max(20px,env(safe-area-inset-left)); }
+#touch .tright{ right:max(20px,env(safe-area-inset-right)); }
+#touch .tstack{ display:flex; flex-direction:column; gap:6px; align-items:center; }
+/* machined touch dials */
+.tbtn{ --s:min(18vmin,96px); width:var(--s); height:var(--s); min-width:60px; min-height:60px; border-radius:50%;
+  background:radial-gradient(circle at 35% 25%,#909a92,#4d5752 42%,#222928 75%);
+  border:1px solid #87918a; box-shadow:0 5px 8px rgba(0,0,0,.7),inset 0 2px 2px rgba(255,255,255,.4);
+  color:#d4d9d3; font-weight:700; font-size:24px; text-shadow:0 1px #000; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+  display:flex; align-items:center; justify-content:center; transition:filter .1s; }
+.tbtn.small{ --s:min(13vmin,64px); min-width:48px; min-height:48px; font-size:16px; }
+.tbtn.held{ filter:brightness(1.2); border-color:var(--accent); box-shadow:0 5px 8px rgba(0,0,0,.7),0 0 14px rgba(214,166,93,.5),inset 0 2px 2px rgba(255,255,255,.4); }
+#fpsEl{ position:absolute; left:12px; top:108px; color:#42494a; font-size:10px; font-family:var(--mono); z-index:5; }
+#pausePanel{ position:absolute; left:12px; top:84px; z-index:7; display:flex; flex-direction:column; gap:8px; max-height:calc(100vh - 100px); max-height:calc(100dvh - 100px); overflow-y:auto; overscroll-behavior:contain; width:236px;
+  background:linear-gradient(145deg,#202526,#141819 65%,#101314); border:1px solid #3a4243; border-radius:7px; padding:14px;
+  box-shadow:0 16px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.05); }
+#pausePanel label{ font-size:9px; font-family:var(--mono); text-transform:uppercase; letter-spacing:.12em; color:#8e9996; }
+/* showroom touch: prompt + race button only (no walk pads) */
+#gActRow{ position:absolute; left:0; right:0; bottom:calc(12px + env(safe-area-inset-bottom)); display:none; justify-content:center; gap:10px; z-index:2; pointer-events:none; }
+body.touch-garage #gActRow{ display:flex; }
+#gActRow button{ pointer-events:auto; min-width:120px; }
+body.touch-garage #gRow{ display:none; }
+body.touch-garage #gHint{ display:none; }
+body.touch-garage #mGarage{ gap:6px; }
+body.touch-garage #mGarage>#gPrompt{ position:absolute; left:50%; transform:translateX(-50%); bottom:calc(66px + env(safe-area-inset-bottom)); width:max-content; max-width:min(92vw,480px); margin:0; z-index:3; font-size:11px; padding:8px 12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+body.touch-garage #gActRow button{ max-width:92vw; font-size:12px; }
+@media (max-width:800px){
+  #mGarage>#gTop{ padding:6px 8px; gap:8px; }
+}
+.camTools{ display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:6px; max-width:min(310px,78vw); }
+.camTools .btn.small{ min-height:28px; padding:4px 7px; font-size:8px; }
+.camTools .camSlot[data-filled="true"]{ color:var(--grn); border-color:#617955; }
+.camTools .camSlot[data-selected="true"]{ outline:1px solid var(--accent); outline-offset:1px; }
+.camTools button{ touch-action:none; }
+@media (max-height:500px) and (orientation:landscape){
+  #hud{ padding:6px 8px; }
+  #hud .box{ padding:5px 8px; }
+  #scoreEl{ font-size:20px; }
+  #hudPops{ top:56px; }
+  .score-pop{ font-size:12px; }
+  #fpsEl{ display:none; }
+  #pausePanel{ top:64px; max-height:calc(100vh - 72px); max-height:calc(100dvh - 72px); width:200px; }
+  #touch .tleft{ left:max(10px,env(safe-area-inset-left)); }
+  #touch .tright{ right:max(10px,env(safe-area-inset-right)); }
+  .tbtn{ --s:min(16vmin,76px); min-width:52px; min-height:52px; font-size:20px; }
+  .tbtn.small{ --s:min(11vmin,56px); min-width:42px; min-height:42px; font-size:14px; }
+  body.touch-garage #mGarage>#gPrompt{ bottom:calc(60px + env(safe-area-inset-bottom)); font-size:10px; }
+  #mGarage{ gap:4px; padding-top:calc(6px + env(safe-area-inset-top)); }
+  #mGarage>#gTop{ padding:5px 8px; gap:6px; }
+  #mGarage>#gTools{ padding:4px 8px; }
+  #mGarage>#gTools .btn.small{ min-height:32px; padding:5px 9px; font-size:8px; }
+}
+/* portrait phones: same vertical crowding as short landscape (EVENT+tools+prompt+E stacked) */
+@media (max-width:500px) and (orientation:portrait){
+  #mGarage{ gap:4px; }
+  #mGarage>#gTop{ padding:5px 8px; gap:6px; }
+  #mGarage>#gTools{ padding:4px 6px; gap:5px; }
+  #mGarage>#gTools .btn.small{ min-height:30px; padding:4px 7px; font-size:8px; }
+  #gPrompt{ font-size:10px; padding:7px 10px; }
+  #gHint{ display:none; }
+  #loadMsg:empty{ display:none; }
+}
+/* native fullscreen: reclaim every pixel, keep HUD legible */
+:fullscreen #mGarage, :-webkit-full-screen #mGarage{ padding-top:env(safe-area-inset-top); gap:4px; }
+:fullscreen #gHint, :-webkit-full-screen #gHint{ display:none; }
+:fullscreen #gPrompt, :-webkit-full-screen #gPrompt{ font-size:10px; padding:7px 10px; }
+:fullscreen #hud, :-webkit-full-screen #hud{ padding-top:calc(6px + env(safe-area-inset-top)); }
+:fullscreen .screen, :-webkit-full-screen .screen{ width:100%; height:100%; }
+/* fallback immersive mode (iPhone Safari has no generic fullscreen): hide chrome manually */
+body.immersive #gHint, body.immersive #loadMsg, body.immersive #chatFab, body.immersive #onlinePill{ display:none !important; }
+body.immersive #mGarage{ gap:4px; }
+body.immersive #gPrompt{ font-size:10px; padding:7px 10px; }
+/* modals: chassis modules with corner screws */
+.modal{ position:fixed; inset:0; background:rgba(0,0,0,.72); display:flex; align-items:center; justify-content:center; z-index:50; padding:16px; }
+.card{ position:relative; background:linear-gradient(145deg,#232829,#141819 60%,#101314); border:1px solid #42494a; border-radius:12px;
+  padding:30px 22px 22px; max-width:560px; width:100%; max-height:86vh; overflow-y:auto;
+  box-shadow:0 32px 80px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.11),inset 0 -2px 4px rgba(0,0,0,.8); }
+.card::before,.card::after{ content:""; position:absolute; top:9px; width:34px; height:13px; pointer-events:none;
+  background:
+    radial-gradient(circle 6px at 7px 7px,#929a97 5px,#343a3a 6px,transparent 7px),
+    radial-gradient(circle 6px at 27px 7px,#929a97 5px,#343a3a 6px,transparent 7px); }
+.card::before{ left:8px; } .card::after{ right:8px; transform:scaleX(-1); }
+.card h2{ margin:0 0 10px; font-weight:650; letter-spacing:-.02em; color:#e5e7e3; font-size:22px; }
+.card h3{ color:var(--accent); font-size:10px; margin:14px 0 4px; font-family:var(--mono); text-transform:uppercase; letter-spacing:.15em; font-weight:400; }
+.kbd{ background:#0e1212; border:1px solid #414a48; border-bottom-width:2px; border-radius:4px; padding:1px 7px; font-family:var(--mono); font-size:12px; color:#d4d9d3; }
+.tuneRow{ display:grid; grid-template-columns:1fr auto; gap:2px 10px; margin:10px 0; padding:10px 12px;
+  border:1px solid #414a48; background:#0e1212; border-radius:3px; }
+.tuneRow label{ font-size:11px; font-weight:400; color:#a2aaa4; font-family:var(--mono); }
+.tuneRow output{ font-size:12px; font-weight:400; color:var(--accent); font-family:var(--mono); }
+.tuneRow input[type=range]{ grid-column:1 / -1; width:100%; accent-color:var(--accent); -webkit-appearance:none; appearance:none; height:22px; cursor:pointer;
+  background-color:transparent; background-image:linear-gradient(90deg,var(--accent) var(--fill,50%),#242b2b var(--fill,50%));
+  background-size:100% 4px; background-position:center; background-repeat:no-repeat; }
+.tuneRow input[type=range]::-webkit-slider-runnable-track{ -webkit-appearance:none; appearance:none; height:4px; border-radius:99px; background:transparent; }
+.tuneRow input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; appearance:none; width:16px; height:16px; margin-top:-6px; border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#cfd4cc,#747d78 55%,#313938); border:1px solid #0c0f10;
+  box-shadow:0 2px 4px rgba(0,0,0,.7),inset 0 1px rgba(255,255,255,.5); }
+.tuneRow input[type=range]::-moz-range-track{ height:4px; border-radius:99px; background:transparent; }
+.tuneRow input[type=range]::-moz-range-thumb{ width:14px; height:14px; border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#cfd4cc,#747d78 55%,#313938); border:1px solid #0c0f10; }
+.tuneDirs{ grid-column:1 / -1; display:flex; justify-content:space-between; gap:8px;
+  font-size:9px; font-family:var(--mono); text-transform:uppercase; letter-spacing:.08em; color:#596361; }
+.tuneHint{ grid-column:1 / -1; font-size:11px; line-height:1.5; color:#a2aaa4; }
+table.score{ width:100%; border-collapse:collapse; font-size:12px; font-family:var(--mono); }
+table.score td{ border-bottom:1px solid #2b3232; padding:8px 4px; color:#a2aaa4; }
+table.score td:last-child{ text-align:right; font-weight:400; color:var(--accent); }
+@media (max-width:800px){
+  .tbtn{ width:64px; height:64px; }
+}
+@media (max-width:800px){
+  #splash{ font-size:30px; }
+  #scoreEl{ font-size:22px; }
+  #hud .box{ padding:6px 9px; }
+  #hudPops{ top:58px; right:8px; }
+  #carPops{ bottom:150px; }
+  .score-pop{ font-size:12px; }
+}
+/* paddock chat + presence — docked bottom-right cluster (menu/garage).
+   In-game (desktop) the cluster lifts clear of the touch pedals instead. */
+#chatFab{ position:fixed; right:16px; bottom:calc(16px + env(safe-area-inset-bottom)); z-index:40; width:52px; height:52px; border-radius:50%;
+  background:radial-gradient(circle at 35% 25%,#909a92,#4d5752 42%,#222928 75%);
+  border:1px solid #87918a; box-shadow:0 5px 8px rgba(0,0,0,.7),inset 0 2px 2px rgba(255,255,255,.4);
+  color:#e5e7e3; font-size:11px; font-family:var(--mono); letter-spacing:.05em; cursor:pointer; line-height:1; transition:filter .12s; }
+#chatFab:hover{ filter:brightness(1.15); }
+#chatBadge{ position:absolute; top:-4px; right:-4px; min-width:22px; height:22px; border-radius:11px;
+  background:#6d3a30; border:1px solid #a18454; color:#f2e3c2; font-size:11px; font-weight:400; display:flex; align-items:center; justify-content:center; padding:0 5px; font-family:var(--mono); }
+#onlinePill{ position:fixed; right:84px; bottom:calc(24px + env(safe-area-inset-bottom)); z-index:40; display:flex; align-items:center; gap:7px;
+  background:linear-gradient(145deg,#1c2021,#121516); border:1px solid #3a4243; border-radius:20px; padding:8px 13px;
+  color:var(--muted); font-size:10px; font-weight:400; font-family:var(--mono); letter-spacing:.1em; cursor:pointer; white-space:nowrap; }
+#onlinePill:hover{ border-color:var(--accent-deep); color:var(--ink); }
+#onlinePill .odot{ width:7px; height:7px; border-radius:50%; background:#42494a; flex:none; }
+#onlinePill.on{ color:var(--ink); }
+#onlinePill.on .odot{ background:var(--grn); box-shadow:0 0 8px rgba(156,189,131,.6); }
+#chatPanel{ position:fixed; right:16px; bottom:calc(84px + env(safe-area-inset-bottom)); z-index:45; width:min(360px,94vw); height:min(500px,62vh); max-height:calc(100vh - 110px);
+  display:flex; flex-direction:column; background:linear-gradient(145deg,#1c2021,#121516); border:1px solid #3a4243; border-radius:7px;
+  overflow:hidden; box-shadow:0 24px 70px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06); }
+@media (min-width:801px){
+  /* driving: keep the cluster clear of the bottom-right pedals */
+  body[data-screen="game"] #chatFab{ right:100px; bottom:170px; }
+  body[data-screen="game"] #onlinePill{ right:162px; bottom:183px; }
+  body[data-screen="game"] #chatPanel{ right:10px; bottom:232px; }
+}
+#chatHead{ display:flex; align-items:center; gap:8px; padding:10px 12px; background:#101415;
+  border-bottom:1px solid #2b3232; font-weight:400; letter-spacing:.15em; font-size:10px; font-family:var(--mono); }
+#chatDot{ width:6px; height:6px; border-radius:50%; background:#42494a; flex:none; }
+#chatDot.on{ background:var(--grn); box-shadow:0 0 8px rgba(156,189,131,.5); }
+#chatTitle{ color:var(--accent); }
+#chatCount{ color:var(--muted); font-size:10px; font-weight:400; }
+#chatNameRow{ display:flex; gap:6px; padding:8px 10px; border-bottom:1px solid #2b3232; }
+#chatNameRow input,#chatForm input{ flex:1; min-width:0; background:#0e1212; border:1px solid #394141; color:var(--ink);
+  border-radius:4px; padding:10px; font-size:16px; font-family:var(--sans); }
+#chatNameRow input:focus,#chatForm input:focus{ outline:none; border-color:var(--accent-deep); box-shadow:0 0 0 2px rgba(214,166,93,.15); }
+#chatRoster{ max-height:38%; overflow-y:auto; border-bottom:1px solid #2b3232; background:#0b0e0f; }
+#chatRoster:empty{ display:none; }
+.prow{ display:flex; align-items:center; gap:7px; padding:7px 10px; border-bottom:1px solid #171c1c; font-size:13px; }
+.prow:last-child{ border-bottom:0; }
+.prow .trophy{ width:20px; text-align:center; flex:none; }
+.prow .pname{ font-weight:700; color:#d8dcda; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.prow .pname.you{ color:var(--accent); }
+.ptrack{ margin-left:auto; font-size:9px; font-weight:400; font-family:var(--mono); letter-spacing:.08em; color:var(--cyan);
+  background:rgba(121,199,208,.08); border:1px solid rgba(121,199,208,.3); border-radius:20px; padding:2px 8px; white-space:nowrap; flex:none; }
+.ptravel{ flex:none; background:#151a1b; border:1px solid #394141; color:#aab3ae; border-radius:4px;
+  font-size:9px; font-weight:400; font-family:var(--mono); letter-spacing:.06em; padding:5px 9px; cursor:pointer; }
+.ptravel:hover{ border-color:var(--accent-deep); color:#e4c18a; }
+.ptravel:active{ transform:translateY(2px); }
+#chatMsgs{ flex:1; overflow-y:auto; padding:8px 10px; display:flex; flex-direction:column; gap:6px; min-height:80px; background:#090b0c; }
+.cmsg{ font-size:13px; line-height:1.35; word-wrap:break-word; background:#0e1212; border:1px solid #232a2a; border-radius:4px; padding:6px 8px; }
+.cmsg .chead{ font-size:10px; color:var(--muted); margin-bottom:1px; font-family:var(--mono); }
+.cmsg .chead b{ color:#d8dcda; font-weight:400; }
+.cmsg .ctrack{ color:var(--cyan); font-weight:400; background:none; border:0; padding:0; font-size:10px; font-family:var(--mono); cursor:pointer; text-decoration:underline; }
+.cmsg.me{ border-color:rgba(214,166,93,.3); }
+.cmsg.me .chead b{ color:var(--accent); }
+#chatForm{ display:flex; gap:6px; padding:8px 10px; border-top:1px solid #2b3232; background:#101415; }
+#chatOff{ padding:6px 10px; font-size:10px; font-family:var(--mono); color:var(--muted); border-top:1px solid #2b3232; }
+#worldBoardList{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+#worldBoardList li{ display:flex; justify-content:space-between; gap:8px; background:#0e1212; border:1px solid #333b3b; border-radius:4px; padding:8px 12px; font-family:var(--mono); font-size:11px; }
+#worldBoardList li b{ color:#a2aaa4; font-weight:400; }
+#worldBoardList li span{ color:var(--accent); font-weight:400; }
+#boardTabs{ margin-bottom:8px; }
+@media (max-width:800px){
+  /* driving: tuck under the HUD, clear of the pedals */
+  body[data-screen="game"] #chatFab{ top:calc(58px + env(safe-area-inset-top)); right:8px; bottom:auto; left:auto; width:46px; height:46px; }
+  body[data-screen="game"] #onlinePill{ top:calc(64px + env(safe-area-inset-top)); right:62px; bottom:auto; left:auto; padding:7px 11px; }
+  body[data-screen="game"] #chatPanel{ left:8px; right:8px; width:auto; top:calc(112px + env(safe-area-inset-top)); bottom:auto; height:min(52vh,420px); max-height:calc(100vh - 130px); max-height:calc(100dvh - 130px); }
+  /* menu/garage: sit below the top bars + tool strip, clear of the look pad */
+  body:not([data-screen="game"]) #chatFab{ top:calc(168px + env(safe-area-inset-top)); right:8px; bottom:auto; left:auto; width:46px; height:46px; }
+  body:not([data-screen="game"]) #onlinePill{ top:calc(174px + env(safe-area-inset-top)); right:62px; bottom:auto; left:auto; padding:7px 11px; }
+  body:not([data-screen="game"]) #chatPanel{ left:8px; right:8px; width:auto; top:calc(224px + env(safe-area-inset-top)); bottom:auto; height:min(52vh,420px); max-height:calc(100vh - 240px); max-height:calc(100dvh - 240px); }
+}
+#missionMedal{ font-family:var(--mono); }
+/* status LEDs in the garage top bar */
+.hw-leds{ display:flex; align-items:center; gap:7px; padding:0 4px; }
+.hw-leds i{ width:6px; height:6px; border-radius:50%; background:#42494a; display:block; }
+.hw-leds i.g{ background:var(--grn); box-shadow:0 0 8px rgba(156,189,131,.5); animation:pulse 2s infinite; }
+.hw-leds i.b{ background:var(--accent); box-shadow:0 0 8px rgba(214,166,93,.5); }
+.hw-leds i.r{ background:#42494a; }
+/* hardware text inputs */
+input[type=text],input:not([type]){ caret-color:var(--accent); }
+#nameInput{ background:#0e1212 !important; border:1px solid #394141 !important; border-radius:4px !important; font-family:var(--mono) !important; }
+#nameInput{ min-width:0; }
+#pausePanel label.dim{ display:flex; align-items:center; gap:6px; }
+#pausePanel label.dim input[type=range]{ flex:1 1 auto; min-width:0; }
+#pausePanel label.dim span:last-child{ flex:none; }
+#nameInput:focus{ outline:none; border-color:var(--accent-deep) !important; box-shadow:0 0 0 2px rgba(214,166,93,.15); }
+/* range defaults outside tune rows (volume / zoom sliders) */
+input[type=range]{ accent-color:var(--accent); }
+
+</style>
+<link rel="stylesheet" href="src/raceMenu.css">
+
+<div id="screen-menu" class="screen">
+  <div class="menu-bg"></div>
+  <!-- Garage, mode selection and championship briefing -->
+  <section id="mGarage" class="mstage">
+    <canvas id="garageCv"></canvas>
+    <div id="gTop">
+      <strong class="wordmark"><i></i>SIDEWAYS</strong>
+      <button id="sidewaysUpgradeGarage" title="Garage (G)" disabled>GARAGE</button>
+      <button id="eventBtn">RECORDS</button>
+      <button id="quickDriveBtn" hidden>TRACKS</button>
+      <button id="toolsToggle">OPTIONS</button>
+    </div>
+    <section id="raceHome">
+     <nav id="modeList" aria-label="Game modes"></nav>
+     <div id="brief">
+      <div id="stage">
+       <button id="stagePrev" aria-label="Previous round or track">‹</button>
+       <div><small id="raceType"></small><h2 id="raceTitle"></h2></div>
+       <button id="stageNext" aria-label="Next round or track">›</button>
+      </div>
+      <div id="objective"><p id="raceInfo"></p><div id="raceGoals"></div>
+       <button id="circuitView">Track room &amp; map imports ↗</button>
+      </div>
+      <div id="launchBox"><span id="raceReward"></span><button id="launch">START ROUND</button></div>
+     </div>
+     <div id="roundRail" aria-label="Championship rounds"></div>
+    </section>
+    <div id="gTools" hidden>
+      <button id="tuneMenuBtn" class="btn small">TUNE CAR</button>
+      <button id="howBtn" class="btn small" title="Controls and scoring">HOW TO PLAY</button>
+      <button id="muteBtnM" class="btn small" title="mute">MUTE</button>
+      <button id="musicPrevBtn" class="btn small" title="previous track">PREV</button>
+      <button id="musicToggleBtn" class="btn small" title="pause / play music">PAUSE</button>
+      <button id="musicBtnM" class="btn small" title="next music track">NEXT</button>
+      <button id="volBtn" class="btn small" title="music volume">VOLUME</button>
+      <div id="volPop" hidden><input id="garageVolRange" type="range" min="0" max="100" step="1" value="60" title="music volume"><span id="garageVolVal">60%</span></div>
+      <button id="gfxBtn" class="btn small" title="graphics quality">GFX</button>
+      <button id="fsBtn" class="btn small" title="fullscreen (hides browser chrome)">FULLSCREEN</button>
+      <div id="gfxPop" hidden><button id="gfxAutoM" class="btn small">Auto</button><button id="gfxLowM" class="btn small">Low</button><button id="gfxMedM" class="btn small">Med</button><button id="gfxHighM" class="btn small">High</button></div>
+    </div>
+    <div id="xhair"></div>
+    <div id="garageLoadState" hidden role="alert" style="position:relative;z-index:5;background:#241410;color:#ffd0b6;padding:8px 12px;border-radius:5px"></div>
+    <div id="loadMsg" class="hint"></div>
+    <div id="gPrompt" class="hint">MOVE MOUSE TO LOOK · AIM + CLICK / E TO RACE</div>
+    <div id="gHint" class="hint">AIM AT A CAR · CLICK / E TAKES IT TO THE TRACKS</div>
+    <div class="trow" id="gRow">
+      <button id="actBtn" class="btn primary">E · DRIVE</button>
+    </div>
+    <div id="gActRow">
+      <button id="gActBtn" class="btn primary">E · DRIVE</button>
+    </div>
+    <div id="eventPanel" hidden>
+      <button id="recordsClose" aria-label="Close records">×</button>
+      <div id="careerBoard"></div><div id="missionPicker" hidden></div>
+      <div class="mpanel"><h3>LEGENDS</h3><div class="seg" id="boardTabs"><button id="tabLocal" class="on">LOCAL</button><button id="tabWorld">WORLD</button></div><ul id="boardList"></ul><ul id="worldBoardList" hidden></ul></div>
+    </div>
+    <div id="tHud" hidden>
+      <div id="tNameRow"><span id="tTrackName">Sideways</span></div>
+      <button id="localMap" class="btn ghost" style="position:absolute;top:calc(64px + env(safe-area-inset-top));right:10px;pointer-events:auto">OPEN MAP ZIP / GLB</button><input type="file" id="localFile" accept=".glb,.zip,.json" multiple hidden><button id="tBack" class="btn ghost">‹ CARS</button>
+      <div id="tRow">
+        <button id="tPrev" class="arrow">‹</button>
+        <button id="tRace" class="btn primary big">RACE!</button>
+        <button id="tNext" class="arrow">›</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="raceLoading" hidden role="status"></div>
+<div id="screen-game" class="screen" hidden>
+  <canvas id="gameCanvas"></canvas>
+  <canvas id="gameCanvas3d" hidden></canvas>
+  <div id="hud">
+    <div class="box"><div class="dim" style="font-size:10px">MENU</div><button id="pauseBtn" class="btn small">PAUSE</button> <button id="camBtn" class="btn small" title="Change camera view (C)">CAM CHASE</button> <button id="fsBtnGame" class="btn small" title="fullscreen (hides browser chrome)">FULL</button><button id="cameraToolsToggle" class="btn small" title="Camera tools">CAM +</button><div class="camTools" hidden><button id="flyBtn" class="btn small" title="Free camera (F): WASD move, Space/Ctrl up/down, drag to look, Shift faster">FREE FLY</button><button id="pinBtn" class="btn small" title="Save the current camera to the selected slot">PIN 1</button><button class="btn small camSlot" data-slot="1" title="Load camera pin 1">1</button><button class="btn small camSlot" data-slot="2" title="Load camera pin 2">2</button><button class="btn small camSlot" data-slot="3" title="Load camera pin 3">3</button><button class="btn small camSlot" data-slot="4" title="Load camera pin 4">4</button><button id="flyDownBtn" class="btn small" title="Hold to fly down" hidden>FLY DOWN</button></div></div>
+    <div class="box" id="arcadeBox" hidden><div id="arcadeEl">60s</div><div id="runTarget"></div><div id="runBar" hidden><i></i></div><div id="skillHint"></div></div>
+    <div class="box" id="missionBox" hidden><div id="missionEl">M1</div><div id="missionSub" class="dim" style="font-size:11px;font-weight:800"></div></div>
+    <div class="box" style="text-align:right">
+      <div class="dim" style="font-size:10px;font-weight:800">SCORE</div>
+      <div id="scoreEl">0</div>
+      <div id="driftReadout"></div>
+      <div id="bankReadout"></div>
+    </div>
+  </div>
+  <div id="hudPops" aria-hidden="true"></div>
+  <div id="carPops" aria-hidden="true"></div>
+  <div id="countEl" hidden>3</div>
+  <div id="splash" hidden></div>
+  <div id="fpsEl"></div>
+ <div id="pausePanel" hidden>
+   <button id="quitBtn" class="btn small">← Quit</button>
+   <button id="fsBtnPause" class="btn small" title="fullscreen (hides browser chrome)">FULLSCREEN</button>
+   <button id="resetBtn" class="btn small">Reset car</button>
+    <button id="saveRoamBtn" class="btn small" hidden>SAVE SCORE</button>
+    <button id="restartMissionBtn" class="btn small" hidden>↻ Restart mission</button>
+   <button id="muteBtn" class="btn small">SOUND ON</button>
+   <button id="musicBtn" class="btn small">NEXT TRACK</button>
+   <div id="musicLabel" class="dim" style="font-size:11px"></div>
+   <label class="dim">track <input id="musicVolRange" type="range" min="0" max="100" step="1" value="27"><span id="musicVolVal">27%</span></label>
+   <label class="dim">game <input id="sfxVolRange" type="range" min="0" max="100" step="1" value="6"><span id="sfxVolVal">6%</span></label>
+   <button id="tuneBtn" class="btn small">CAR TUNE</button>
+    <button id="lightBtn" class="btn small">LIGHTS</button>
+    <label class="dim">quality</label>
+    <div class="row" style="gap:6px">
+      <button id="gfxAuto" class="btn small">Auto</button>
+      <button id="gfxLow" class="btn small">Low</button>
+      <button id="gfxMed" class="btn small">Med</button>
+      <button id="gfxHigh" class="btn small">High</button>
+    </div>
+    <div class="row" style="gap:6px">
+      <button id="nightBtn" class="btn small" title="Cycle time-of-day lighting presets">TIME · DAY</button>
+      <button id="weatherBtn" class="btn small" title="Cycle road weather and handling">WEATHER · CLEAR</button>
+    </div>
+    <label class="dim">zoom <input id="zoomRange" type="range" min="0.3" max="1" step="0.01" value="0.55"><span id="zoomVal">55%</span></label>
+    <label class="dim">ride <input id="rideRange" type="range" min="-5" max="2" step="0.1" value="0"><span id="rideVal">0.0</span></label>
+  </div>
+    <div id="touch">
+      <div class="tcluster tleft">
+        <button id="touchL" class="tbtn" data-cmd="left">←</button>
+        <button id="touchR" class="tbtn" data-cmd="right">→</button>
+      </div>
+      <div class="tcluster tright">
+        <button id="touchBrake" class="tbtn" data-cmd="down">↓</button>
+        <div class="tstack">
+          <button id="touchE" class="tbtn small" data-cmd="eBrake">E</button>
+          <button id="touchGas" class="tbtn" data-cmd="up">↑</button>
+        </div>
+      </div>
+    </div>
+  <div id="heatResult" class="modal" hidden><div class="card">
+    <small>RUN RESULTS</small><h2 id="heatTitle"></h2><strong id="heatValue"></strong>
+    <p id="heatNote"></p><p id="heatCredits"></p>
+    <div class="row"><button id="heatNext" class="btn primary">Next round →</button>
+    <button id="heatRetry" class="btn">Retry</button><button id="heatMenu" class="btn">Garage</button></div>
+  </div></div>
+  <div id="overModal" class="modal" hidden><div class="card">
+    <h2 id="overTitle">TIME — <span id="finalScore">0</span> pts</h2>
+    <p class="dim" id="overSub">Arcade run over. Save it to Local Legends?</p>
+    <div class="row"><input id="nameInput" maxlength="16" placeholder="your name" style="flex:1;color:#fff;border-radius:8px;padding:10px;font-size:16px" autocomplete="off"><button id="saveScoreBtn" class="btn primary">Save</button></div>
+   <div id="saveMsg" class="dim" style="margin-top:8px;font-size:13px"></div>
+   <div class="row" style="margin-top:10px"><button id="overClose" class="btn">Run it back</button><button id="overMenu" class="btn ghost">Menu</button></div>
+  </div></div>
+  <div id="missionModal" class="modal" hidden><div class="card">
+    <h2 id="missionTitle">MISSION COMPLETE</h2>
+    <p class="dim" id="missionMedal" style="font-size:22px;font-weight:900"></p>
+    <p class="dim" id="missionScore" style="font-size:14px"></p>
+    <p class="dim" id="missionEarn" style="font-size:14px"></p>
+    <div id="missionTargets" class="dim" style="font-size:12px;margin-top:6px"></div>
+    <div class="row" style="margin-top:12px"><button id="missionRestart" class="btn primary">↻ Replay</button><button id="missionNext" class="btn primary" hidden>Next →</button><button id="missionMenu" class="btn ghost">← Garage</button></div>
+  </div></div>
+</div>
+
+<div id="tuneModal" class="modal" hidden><div class="card">
+  <h2>Car tune</h2>
+  <h3 style="color:var(--acc);font-size:13px;margin:14px 0 4px">PERFORMANCE</h3>
+  <div id="tunePerf"></div>
+  <h3 style="color:var(--acc);font-size:13px;margin:14px 0 4px">HANDLING</h3>
+  <div id="tuneHand"></div>
+  <div class="row" style="margin-top:14px">
+    <button id="tuneReset" class="btn">Reset stock tune</button>
+    <button id="tuneClose" class="btn primary">Done</button>
+  </div>
+</div></div>
+
+<div id="lightModal" class="modal" hidden><div class="card">
+  <h2>Lighting</h2>
+  <div id="lightPane"></div>
+  <div class="row" style="margin-top:14px">
+    <button id="lightReset" class="btn">Reset lighting</button>
+    <button id="lightClose" class="btn primary">Done</button>
+  </div>
+</div></div>
+
+ <button id="chatFab" title="paddock chat">CHAT<span id="chatBadge" hidden>0</span></button>
+  <button id="onlinePill" title="who's online"><span class="odot"></span><span id="onlineTxt">···</span></button>
+ <div id="chatPanel" hidden>
+   <div id="chatHead"><span id="chatDot"></span><span id="chatTitle">PADDOCK</span><span id="chatCount"></span><button id="chatClose" class="btn small ghost" style="margin-left:auto">✕</button></div>
+   <div id="chatNameRow"><input id="chatName" maxlength="16" placeholder="pick a name (3-16)" autocomplete="off"><button id="chatJoin" class="btn small primary">join</button></div>
+   <div id="chatRoster"></div>
+   <div id="chatMsgs"></div>
+   <div id="chatOff" hidden>connecting…</div>
+   <div id="chatForm"><input id="chatInput" maxlength="140" placeholder="say something…" autocomplete="off"><button id="chatSend" class="btn small primary">SEND</button></div>
+ </div>
+
+ <div id="howModal" class="modal" hidden><div class="card">
+  <h2>How to play</h2>
+  <p>Use WASD or the arrow keys to drive. Tap Space to kick the rear out, then countersteer to hold the slide. Esc pauses. R respawns the car and drops the active combo.</p>
+  <p>Drift above 15° at 45 km/h or faster. Straighten for 2 seconds and finish the bank on the road. Each 80 points banked earns 1 credit. Hard impacts wipe your active combo.</p>
+  <p>Pull improves acceleration, turn speeds up steering, and stability helps catch a slide. Paint and camber change appearance only.</p>
+  <p>Earn bronze in each round to advance. Silver and gold each add half the round prize on your first win. Finish all five rounds to unlock Champion gold.</p>
+  <table class="score">
+    <tr><td>Base</td><td>angle × speed × 0.1 / frame</td></tr>
+    <tr><td>Angle quality</td><td>30–40° = ×1.0 sweet spot</td></tr>
+    <tr><td>Speed</td><td>faster = up to ×1.0, +20% over 60% pace</td></tr>
+    <tr><td>Rear tire on a clip line</td><td>points ×2 while touching</td></tr>
+    <tr><td>New line in one drift</td><td>+200, streak counts up</td></tr>
+    <tr><td>Off track</td><td>×0.3 on grass</td></tr>
+  </table>
+  <p class="dim" style="font-size:13px">Slide with a rear tire on the green edge lines to double your rate. Straighten for a beat to bank. Exceed 100° of slide and you spin and lose the combo. Flicking the car the other way mid-drift (transition) pays +200.</p>
+  <div class="row"><button id="howClose" class="btn primary">Got it</button></div>
+</div></div>
+
+  <div id="mobileNotice" class="modal" hidden><div class="card">
+    <h2>Touch controls</h2>
+    <p>Tap a mode and choose your car. Drag to rotate the car. On track, steer with your left thumb and use the pedals on the right.</p>
+    <p>For a smoother ride on mobile, start with low graphics and daylight.</p>
+    <label class="dim" style="display:flex;align-items:center;gap:8px;font-size:12px;margin-top:8px"><input type="checkbox" id="mobileNoticeHide" style="width:18px;height:18px"> Don't show again</label>
+    <div class="row" style="margin-top:12px"><button id="mobileNoticeLow" class="btn primary">Use low graphics</button><button id="mobileNoticeClose" class="btn ghost">Keep settings</button></div>
+  </div></div>
+
+ <script>
+  // HW/UI slider fill: paints the blue portion of webkit range tracks.
+  (function () {
+    function paint(r) {
+      try {
+        var min = parseFloat(r.min), max = parseFloat(r.max), v = parseFloat(r.value);
+        if (!isFinite(min)) min = 0; if (!isFinite(max)) max = 100; if (!isFinite(v)) v = min;
+        var p = max === min ? 50 : ((v - min) / (max - min)) * 100;
+        r.style.setProperty('--fill', Math.max(0, Math.min(100, p)) + '%');
+      } catch (e) {}
+    }
+    function paintAll(root) {
+      (root || document).querySelectorAll('input[type=range]').forEach(paint);
+    }
+    document.addEventListener('input', function (e) {
+      if (e.target && e.target.matches && e.target.matches('input[type=range]')) paint(e.target);
+    }, true);
+    new MutationObserver(function () { paintAll(document); }).observe(document.documentElement, { childList: true, subtree: true });
+    paintAll(document);
+    window.__paintRanges = paintAll;
+  })();
+  </script>
+  <script type="text/x-server-plugin">
+ "use strict";
+ // SIDEWAYS paddock: presence, chat, shared leaderboards, ghost relay.
+ // Binary durable state (versioned). Connection records are ephemeral and
+ // rebuilt from reconnects; the server script itself is public source.
+ const VER = 2;
+ const MAX_USERS = 256, USER_REC = 64, USERS_AT = 16;
+ const NTRACK = 5, MAX_SCORES = 20, SCORE_REC = 48, SCORES_AT = 16400;
+ const MAX_CHAT = 40, CHAT_REC = 320, CHAT_AT = 21200;
+ const STATE_END = 34000;
+ function u16g(o) { return state[o] | (state[o + 1] << 8); }
+ function u16s(o, v) { state[o] = v & 255; state[o + 1] = (v >> 8) & 255; }
+ function u32g(o) { return (state[o] | (state[o + 1] << 8) | (state[o + 2] << 16) | (state[o + 3] << 24)) >>> 0; }
+ function u32s(o, v) { v = v >>> 0; state[o] = v & 255; state[o + 1] = (v >> 8) & 255; state[o + 2] = (v >> 16) & 255; state[o + 3] = (v >> 24) & 255; }
+ const _td = new TextDecoder();
+ const _te = new TextEncoder();
+ function getStr(o, max) { const l = state[o]; const n = l > max ? max : l; return _td.decode(state.subarray(o + 1, o + 1 + n)); }
+ function setStr(o, max, s) {
+   const b = _te.encode(String(s));
+   const n = b.length > max ? max : b.length;
+   state[o] = n;
+   state.fill(0, o + 1, o + 1 + max);
+   state.set(b.subarray(0, n), o + 1);
+ }
+ if (state[0] !== VER) {
+   // v1 -> v2: track 4 (Mt.Drift) scores live at 20240..21200 (old chat
+   // zone) and chat moved to 21200..34000. Users (16..16400) and tracks
+   // 0-3 scores (16400..20240) keep their offsets: preserve them, clear
+   // the new score slots + relocated chat. Chat history resets.
+   if (state[0] === 1) {
+     state.fill(0, 20240, STATE_END < state.length ? STATE_END : state.length);
+     state[7] = 0; state[8] = 0; state[9] = 0;
+     state[0] = VER;
+   } else {
+     state.fill(0, 0, STATE_END < state.length ? STATE_END : state.length);
+     state[0] = VER;
+   }
+ }
+ function userAt(i) { return USERS_AT + i * USER_REC; }
+ function userCount() { const n = u16g(1); return n > MAX_USERS ? MAX_USERS : n; }
+ function findUser(name) {
+   const n = userCount();
+   for (let i = 0; i < n; i++) if (getStr(userAt(i), 16) === name) return i;
+   return -1;
+ }
+ function findUserByUuid(uuid) {
+   const n = userCount();
+   for (let i = 0; i < n; i++) if (getStr(userAt(i) + 17, 24) === uuid) return i;
+   return -1;
+ }
+ function scoreAt(t, i) { return SCORES_AT + (t * MAX_SCORES + i) * SCORE_REC; }
+ function scoreCount(t) { const c = state[3 + t]; return c > MAX_SCORES ? MAX_SCORES : c; }
+ function rankOf(name, t) {
+   const c = scoreCount(t);
+   for (let i = 0; i < c; i++) if (getStr(scoreAt(t, i), 16) === name) return i + 1;
+   return 0;
+ }
+ function trophyOf(name, t) { const r = rankOf(name, t); return r >= 1 && r <= 3 ? r : 0; }
+ function topBoard(t, n) {
+   const out = [];
+   const c = scoreCount(t);
+   for (let i = 0; i < c && i < n; i++) {
+     const o = scoreAt(t, i);
+     out.push({ n: getStr(o, 16), s: u32g(o + 17) });
+   }
+   return out;
+ }
+ function champs() {
+   const out = {};
+   for (let t = 0; t < NTRACK; t++) {
+     const c = scoreCount(t), arr = [];
+     for (let i = 0; i < c && i < 3; i++) arr.push(getStr(scoreAt(t, i), 16));
+     out[t] = arr;
+   }
+   return out;
+ }
+ function chatPush(name, track, text, when) {
+   let st = state[7] % MAX_CHAT, ln = state[8];
+   if (ln > MAX_CHAT) ln = MAX_CHAT;
+   let slot;
+   if (ln >= MAX_CHAT) { st = (st + 1) % MAX_CHAT; state[7] = st; slot = (st + MAX_CHAT - 1) % MAX_CHAT; }
+   else { slot = (st + ln) % MAX_CHAT; state[8] = ln + 1; }
+   const o = CHAT_AT + slot * CHAT_REC;
+   setStr(o, 16, name);
+   state[o + 17] = track;
+   setStr(o + 18, 256, text);
+   u32s(o + 275, when);
+ }
+ function chatRecent(n) {
+   const out = [];
+   const st = state[7] % MAX_CHAT;
+   let ln = state[8];
+   if (ln > MAX_CHAT) ln = MAX_CHAT;
+   const k = n < ln ? n : ln;
+   for (let i = 0; i < k; i++) {
+     const slot = (((st + ln - 1 - i) % MAX_CHAT) + MAX_CHAT) % MAX_CHAT;
+     const o = CHAT_AT + slot * CHAT_REC;
+     const nm = getStr(o, 16);
+     const tr = state[o + 17] < NTRACK ? state[o + 17] : 0;
+     out.push({ n: nm, tr: tr, x: getStr(o + 18, 256), w: u32g(o + 275), r: trophyOf(nm, tr) });
+   }
+   return out;
+ }
+ const rlMap = new Map();
+ function rl(key, ms) {
+   const t = Date.now(), l = rlMap.get(key);
+   if (l !== undefined && t - l < ms) return true;
+   rlMap.set(key, t);
+   if (rlMap.size > 4000) rlMap.clear();
+   return false;
+ }
+ // small burst allowance per network group: same-household players share
+ // conn.net values, so group limits must allow a few, not just one.
+ const cntMap = new Map();
+ function allowN(key, n, ms) {
+   const t = Date.now();
+   let e = cntMap.get(key);
+   if (!e || t - e.t > ms) e = { n: 0, t: t };
+   if (e.n >= n) return false;
+   e.n++;
+   cntMap.set(key, e);
+   if (cntMap.size > 4000) cntMap.clear();
+   return true;
+ }
+ const conns = new Map();
+ function nowS() { return Math.floor(Date.now() / 1000); }
+ function touch(c) { c.seen = Date.now(); }
+ function rosterList() {
+   // one row per name (same player in two tabs shows once), quiet >5min hidden
+   const now = Date.now(), seen = new Map();
+   for (const c of conns.values()) {
+     if (!c.name) continue;
+     if (now - (c.seen || 0) > 300000) continue;
+     seen.set(c.name, { n: c.name, t: c.track | 0, c: c.car || "" });
+     if (seen.size >= 80) break;
+   }
+   return [...seen.values()];
+ }
+ function pubRoster() { pubsub.publish("roster", JSON.stringify({ t: "r", u: rosterList() })); }
+ function cleanText(s) {
+   s = String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
+   return s.length > 140 ? s.slice(0, 140) : s;
+ }
+ self.rpc = {
+   join({ conn }, data) {
+     let m;
+     try { m = JSON.parse(data); } catch (e) { throw new Error("bad json"); }
+     let c = conns.get(conn.id);
+     if (!c) { c = { track: 0, car: "" }; conns.set(conn.id, c); }
+     const tr = m.track | 0;
+     if (tr >= 0 && tr < NTRACK && tr !== c.track) {
+       for (let t = 0; t < NTRACK; t++) conn.unsubscribe("pos:" + t);
+       c.track = tr;
+     }
+     if (typeof m.car === "string" && /^[A-Za-z0-9_\-]{1,12}$/.test(m.car)) c.car = m.car;
+     conn.subscribe("chat");
+     conn.subscribe("roster");
+     conn.subscribe("board");
+     conn.subscribe("pos:" + c.track);
+     return JSON.stringify({ t: "join", u: rosterList(), chat: chatRecent(20), champs: champs(), v: VER });
+   },
+     register({ conn }, data) {
+       let m;
+       try { m = JSON.parse(data); } catch (e) { throw new Error("bad json"); }
+       const name = String(m.name || "").trim();
+       const uuid = String(m.uuid || "");
+       if (!/^[A-Za-z0-9_\-]{3,16}$/.test(name)) throw new Error("name: 3-16 letters, numbers, _ or -");
+       if (!/^[A-Za-z0-9_\-]{8,24}$/.test(uuid)) throw new Error("bad id, reload the page");
+       const when = nowS();
+       const ui = findUser(name);
+       // re-binding your own name is always free (keeps presence alive
+       // across reconnects without tripping the signup limits)
+       if (ui >= 0 && getStr(userAt(ui) + 17, 24) === uuid) {
+         u32s(userAt(ui) + 42, when);
+       } else {
+         if (rl("reg:" + conn.id, 3000)) throw new Error("slow down: registering too fast");
+         if (!allowN("regn:" + conn.net[3], 5, 60000)) throw new Error("slow down: too many signups here");
+         if (ui >= 0) throw new Error("name taken — pick another");
+       let n = userCount(), slot;
+       if (n < MAX_USERS) { slot = n; u16s(1, n + 1); }
+       else {
+         let bi = 0, bt = 4294967295;
+         for (let i = 0; i < MAX_USERS; i++) { const w = u32g(userAt(i) + 42); if (w < bt) { bt = w; bi = i; } }
+         slot = bi;
+       }
+       const o = userAt(slot);
+       setStr(o, 16, name);
+       setStr(o + 17, 24, uuid);
+       u32s(o + 42, when);
+       state[o + 46] = 0;
+     }
+     let c = conns.get(conn.id);
+     if (!c) { c = { track: 0, car: "" }; conns.set(conn.id, c); }
+     c.uuid = uuid;
+     c.name = name;
+     touch(c);
+     pubRoster();
+     return JSON.stringify({ ok: 1, name: name });
+   },
+   submitScore({ conn }, data) {
+     let m;
+     try { m = JSON.parse(data); } catch (e) { throw new Error("bad json"); }
+     const uuid = String(m.uuid || "");
+     const tr = m.track | 0;
+     const sc = Math.floor(Number(m.score));
+     const car = /^[A-Za-z0-9_\-]{1,12}$/.test(String(m.car || "")) ? String(m.car) : "";
+     if (!(tr >= 0 && tr < NTRACK)) throw new Error("bad track");
+     if (!(sc >= 1 && sc <= 20000000)) throw new Error("bad score");
+     const ui = findUserByUuid(uuid);
+     if (ui < 0) throw new Error("register first");
+       if (rl("sc:" + conn.id, 5000)) throw new Error("slow down: scores limited to one per 5s");
+     const name = getStr(userAt(ui), 16);
+     const cc = conns.get(conn.id);
+     if (cc) touch(cc);
+     const when = nowS();
+     const c = scoreCount(tr);
+     let pos = c;
+     for (let i = 0; i < c; i++) { if (sc > u32g(scoreAt(tr, i) + 17)) { pos = i; break; } }
+     if (pos < MAX_SCORES) {
+       const room = c < MAX_SCORES ? c + 1 : MAX_SCORES;
+       for (let i = room - 1; i > pos; i--) {
+         const a = scoreAt(tr, i), b = scoreAt(tr, i - 1);
+         for (let k = SCORE_REC - 1; k >= 0; k--) state[a + k] = state[b + k];
+       }
+       const o = scoreAt(tr, pos);
+       setStr(o, 16, name);
+       u32s(o + 17, sc);
+       u32s(o + 21, when);
+       setStr(o + 25, 8, car);
+       if (c < MAX_SCORES) state[3 + tr] = c + 1;
+     }
+     pubsub.publish("board", JSON.stringify({ t: "b" }));
+     return JSON.stringify({ ok: 1, rank: pos + 1 });
+   },
+   getBoard() {
+     const boards = {};
+     for (let t = 0; t < NTRACK; t++) boards[t] = topBoard(t, 10);
+     return JSON.stringify({ t: "b", boards: boards, champs: champs() });
+   },
+   chat({ conn }, data) {
+     let m;
+     try { m = JSON.parse(data); } catch (e) { throw new Error("bad json"); }
+     const c = conns.get(conn.id);
+     if (!c || !c.name || String(m.uuid) !== c.uuid) throw new Error("register first");
+     touch(c);
+     const text = cleanText(m.text);
+     if (!text) throw new Error("empty");
+       if (rl("ch:" + conn.id, 1200)) throw new Error("slow down: chatting too fast");
+       if (!allowN("chn:" + conn.net[3], 30, 10000)) throw new Error("slow down: too much chat here");
+       if (conn.isProxy && rl("chp:" + conn.id, 3000)) throw new Error("slow down: chatting too fast");
+     const when = nowS();
+     const tr = c.track | 0;
+     chatPush(c.name, tr, text, when);
+     pubsub.publish("chat", JSON.stringify({ t: "c", n: c.name, tr: tr, x: text, w: when, r: trophyOf(c.name, tr) }));
+     return "ok";
+   },
+   presence({ conn }, data) {
+     let m;
+     try { m = JSON.parse(data); } catch (e) { throw new Error("bad json"); }
+     let c = conns.get(conn.id);
+     if (!c) { c = { track: 0, car: "" }; conns.set(conn.id, c); }
+     touch(c);
+     if (c.uuid && String(m.uuid) !== c.uuid) throw new Error("bad id");
+     const tr = m.track | 0;
+     if (tr >= 0 && tr < NTRACK && tr !== c.track) {
+       for (let t = 0; t < NTRACK; t++) conn.unsubscribe("pos:" + t);
+       conn.subscribe("pos:" + tr);
+       c.track = tr;
+       pubRoster();
+     }
+     if (typeof m.car === "string" && /^[A-Za-z0-9_\-]{1,12}$/.test(m.car) && m.car !== c.car) {
+       c.car = m.car;
+       pubRoster();
+     }
+     return "ok";
+   },
+ };
+ self.onmessage = ({ conn, data }) => {
+   if (typeof data !== "string" || data.length > 48 || data.charCodeAt(0) !== 112) return;
+   const p = data.split("|");
+   if (p.length !== 5 || p[0] !== "p") return;
+   const c = conns.get(conn.id);
+   if (!c || !c.name) return;
+   if (rl("pos:" + conn.id, 120)) return;
+   touch(c);
+   const tr = Number(p[1]), x = Number(p[2]), y = Number(p[3]), a = Number(p[4]);
+   if (!(tr >= 0 && tr < NTRACK) || !isFinite(x) || !isFinite(y) || !isFinite(a)) return;
+   if (x < -500 || x > 4600 || y < -500 || y > 4600 || a < -360 || a > 720) return;
+   if (tr !== c.track) return;
+   pubsub.publish("pos:" + tr, JSON.stringify({ t: "p", n: c.name, x: Math.round(x), y: Math.round(y), a: Math.round(a), c: c.car || "" }));
+ };
+ self.onopen = ({ conn }) => {
+   conns.set(conn.id, { track: 0, car: "" });
+   conn.send(JSON.stringify({ t: "hello" }));
+ };
+ self.onclose = ({ conn }) => {
+   const had = conns.get(conn.id);
+   conns.delete(conn.id);
+   if (had && had.name) pubRoster();
+ };
+ </script>
+ <script type="module" src="src/main.js"></script>
+
+<script defer src="/game/src/sidewaysShell.js"></script>

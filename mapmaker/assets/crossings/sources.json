@@ -1,0 +1,11 @@
+{
+  "Ceiling": "bridge_over_tunnel 2.glb",
+  "Precast": "american_road_overpass_underpass_bridge.glb",
+  "Concrete": "american_road_through_tunnel.glb",
+  "Sidewalk": "american_road_bridge.glb",
+  "Curb": "bridge_over_tunnel 2.glb",
+  "Skirting": "american_road_overpass_underpass_bridge.glb",
+  "Slab": "american_road_overpass_underpass_bridge.glb",
+  "rail": "upload/american_road_overpass_underpass_bridge.glb",
+  "housing and lens": "upload/american_road_through_tunnel.glb"
+}

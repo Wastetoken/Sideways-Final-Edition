@@ -1,0 +1,178 @@
+{
+  "id": "01-L1-0069",
+  "name": "波形护栏",
+  "mode": "unified",
+  "revision": "ff5677194a90e54efa410ad79b3aea5c47130b34761c31928ff596ab3cb1b04f",
+  "version": "compact-v2+orientation-v1",
+  "sourceSha256": "f3addd2e6bc05bdda2f6d7c7c69b90406d3ed16b9272001189fa73bf3522496a",
+  "sourceModule": null,
+  "sourceBytes": 2377059,
+  "bytes": 309918,
+  "entryBytes": 10871,
+  "defaultState": "default",
+  "states": [
+    "default"
+  ],
+  "stateBytes": {
+    "default": 297819
+  },
+  "verticesBefore": 31554,
+  "verticesAfter": 10894,
+  "indexedGeometries": 5,
+  "geometryBytesBefore": 1009728,
+  "geometryBytesAfter": 474824,
+  "textureBytesBefore": 738648,
+  "textureBytesAfter": 78528,
+  "exactTextures": 0,
+  "textureEncodings": [
+    {
+      "id": "1da33fdab6dd74e94e4275c02bd2a859e25e6b1f9179555d92e3404f3e191033",
+      "policy": "v2-bounded-1",
+      "sourceSha256": "aca379d8fd6e20eec7bb666341187bea136a89d017fa2f718f6c9a61c64ae213",
+      "sourceBytes": 58823,
+      "uses": [
+        "roughnessMap"
+      ],
+      "width": 512,
+      "height": 512,
+      "encoding": "webp-bounded-numeric",
+      "pixelsExact": false,
+      "alphaExact": true,
+      "maxChannelError": 2,
+      "rgbRMSE": 0.6815650463104248,
+      "bytes": 4104,
+      "mime": "image/webp",
+      "outputSha256": "b02fcf6204d6be3c1fdc6da70f52b0f3321205ac85d1e8fca6abf142f64139bd"
+    },
+    {
+      "id": "4fbaf8ae0edbbf389a904e953ce82607fc829fd89c4f60941e307f72aad2eaaf",
+      "policy": "v2-bounded-1",
+      "sourceSha256": "3f5425c0ef25bc26d8934d8cc38af67b0aa39812e04e8def37608a6ad8bd24e9",
+      "sourceBytes": 58560,
+      "uses": [
+        "roughnessMap"
+      ],
+      "width": 512,
+      "height": 512,
+      "encoding": "webp-bounded-numeric",
+      "pixelsExact": false,
+      "alphaExact": true,
+      "maxChannelError": 2,
+      "rgbRMSE": 0.6358794569969177,
+      "bytes": 3744,
+      "mime": "image/webp",
+      "outputSha256": "84e39b7334ed95f739686f02f2c2146ac8f456ebff499636a1d1433d5b2ffc18"
+    },
+    {
+      "id": "34f668ab01b5d568b21d15abe43d236f12f9a9f0074a210198264f8107e7fb7b",
+      "policy": "v2-bounded-1",
+      "sourceSha256": "a59e8e34a3abafc72ab81008c66e7bfc19458362ebbec5a06d0c73b5547df145",
+      "sourceBytes": 58341,
+      "uses": [
+        "roughnessMap"
+      ],
+      "width": 512,
+      "height": 512,
+      "encoding": "webp-bounded-numeric",
+      "pixelsExact": false,
+      "alphaExact": true,
+      "maxChannelError": 2,
+      "rgbRMSE": 0.6337973475456238,
+      "bytes": 3470,
+      "mime": "image/webp",
+      "outputSha256": "d97f2181e3dadd20a9836575f2552e9d0f437bd2b0912ed68118e2faf5e32486"
+    },
+    {
+      "id": "81ecdd258196edd9290b640cca124ac47d14e4605d2a7e16f1fd53bdad876d0e",
+      "policy": "v2-bounded-1",
+      "sourceSha256": "290cd66730e3296ee33077a4c9ecd7a06133018c5c9174898031153ce47410b0",
+      "sourceBytes": 58779,
+      "uses": [
+        "roughnessMap"
+      ],
+      "width": 512,
+      "height": 512,
+      "encoding": "webp-bounded-numeric",
+      "pixelsExact": false,
+      "alphaExact": true,
+      "maxChannelError": 2,
+      "rgbRMSE": 0.639259934425354,
+      "bytes": 3584,
+      "mime": "image/webp",
+      "outputSha256": "138310dc5829c7a7d896f7d441d4e6730a6b8326a930ed5ab6406ec57ea6ff42"
+    },
+    {
+      "id": "b6ffa3f9a517dadcfe638db4de0071480e93e0139d691461c84bd821181526dc",
+      "policy": "v2-bounded-1",
+      "sourceSha256": "59ee2e05b42c3115a691bebc3a5a00a46dcd75139ec1a9aa2ed1d4a231ec0223",
+      "sourceBytes": 504145,
+      "uses": [
+        "roughnessMap"
+      ],
+      "width": 4096,
+      "height": 4096,
+      "encoding": "webp-bounded-numeric",
+      "pixelsExact": false,
+      "alphaExact": true,
+      "maxChannelError": 2,
+      "rgbRMSE": 0.29645809531211853,
+      "bytes": 63626,
+      "mime": "image/webp",
+      "outputSha256": "fb7cb3fe0a55894cd25bd4c3a171259089fcf3a8ba74b4233582562725fd7033"
+    }
+  ],
+  "qualification": "unified",
+  "geometryReconstructionExact": true,
+  "allStatesPreserved": true,
+  "allMaterialsPreserved": true,
+  "files": {
+    "README.md": {
+      "bytes": 3469,
+      "sha256": "b7ebc25b93320f8086e4c1032f4b67ff48dcddb664d84807136005a515443700"
+    },
+    "THREE-LICENSE.txt": {
+      "bytes": 1081,
+      "sha256": "4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454"
+    },
+    "asset.mjs": {
+      "bytes": 10755,
+      "sha256": "4c3a0b6e4bca0990ff215aff41cce927764a04bd9f670b382043b6220033c4fe"
+    },
+    "data.json.gz": {
+      "bytes": 8127,
+      "sha256": "fca97fb879ec2e28e5381d75a8edfb2420c60993cbb3171d0f8a54dca2929723"
+    },
+    "loader.mjs": {
+      "bytes": 3198,
+      "sha256": "c4394edfa2f78b47f55304d7126f1e16fd13667107fa2475cfd08c1b300fc42d"
+    },
+    "pack-1.bin.gz": {
+      "bytes": 275586,
+      "sha256": "7b624416b2861608e10d5349384f44bbd70137b8023e53e7af6d23084852fac4"
+    },
+    "orientation.json": {
+      "bytes": 971,
+      "sha256": "620a4014c3ae4f308cb79f75b9b558cc705a62a83a05bbb138c0a1593f2c37d5"
+    },
+    "orientation.mjs": {
+      "bytes": 865,
+      "sha256": "9492e1ea944315f8e20e711a89078649a729aca9c99e5b8a1e025062f0c29230"
+    }
+  },
+  "relativeDirectory": "01-L1-0069/compact-v2-f3addd2e6bc0",
+  "elapsedSeconds": 8.95,
+  "payloadBytes": 300515,
+  "orientationRevision": "2026-10-13",
+  "orientationStatus": "unknown",
+  "predecessor": {
+    "batch": "2026-10-12",
+    "zipSha256": "602060f3cef94d77fe0f6d2ae9a76e9b2480d219bdb3dd2825de7bc7e4e4803c",
+    "receiptSha256": "2e89976cf6f6487301ce0aea7f29ae3d904afba0da6f62de54349e3be96eea15"
+  },
+  "publicDistributionCleanup": {
+    "version": "public-package-privacy-20261026-v1",
+    "internalPathsOmitted": true,
+    "rightsNoticesPreserved": true,
+    "originalBuildMetricsRetained": true
+  }
+}

@@ -1,0 +1,16 @@
+$meta
+  title = SIDEWAYS DRIFT — Free 3D Drift Game
+  shortTitle = SIDEWAYS DRIFT
+  description = The only drift game on Perchance that doesn't suck.
+  image = https://user.uploads.dev/file/e02021d9fdedc1f1364d64e96bdbf94c.webp // animated webp gallery thumbnail: user's 3-car drift clip (2.2-10.2s, 8.05s loop: 38 frames @12fps + 49 @10fps, 640x360 landscape crop) — source kept at src/media/gallery-thumb.webp, recipe in src/README.md
+  tags = drift, drifting, drift game, racing, racing game, car game, cars, 3d, 3d game, driving, driving game, simulator, touge, chevelle, mustang, e30, free game
+  header
+    mode = minimal
+
+stance
+  sideways
+
+output
+  [stance]
+
+createServerSocket = {import:server-plugin}
