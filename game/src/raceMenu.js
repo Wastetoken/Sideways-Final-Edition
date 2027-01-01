@@ -66,7 +66,8 @@ export function createRaceMenu({tracks,trackName,currentTrack,chooseTrack,start,
     mode==='freeroam'?POINTS_PER_CREDIT+' banked pts = 1 CR':best?'Best  '+amount(mode,best):'Set your first record';
   }
   $('launch').textContent=career&&!openRound(index)?'Locked':career?'Start round':'Drive';
-  $('launch').disabled=career&&!openRound(index);
+  $('launch').dataset.roundLocked=String(career&&!openRound(index));
+  $('launch').disabled=(career&&!openRound(index))||$('launch').dataset.carReady==='false';
   $('raceGoals').hidden=!career;
   $('circuitView').hidden=career;
   $('roundRail').hidden=!career;

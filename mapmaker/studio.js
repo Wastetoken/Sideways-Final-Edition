@@ -1,7 +1,9 @@
+import {dressLandscape} from '../game/src/landscape.js';
+import {blendTerrain} from '../game/src/terrainBlend.js';
 import {chevrons} from "./props.js";
 import {handoff} from './touring.js';
 import { buildCrossings } from "./crossings.js?v=95";
-import { dress } from "./materials.js?v=95";
+import { dress, finishMaterial, tileSurface } from "./materials.js?v=96";
 import { measured } from "./size.js?v=95";
 export { estimate } from "./size.js?v=95";
 import * as T from "./vendor/engine.js";
@@ -37,11 +39,14 @@ ${toggle("fallback", "Allow original cards beyond detail budget", false)}
 <p class="hint">Off keeps your selected source at every eligible site. Detailed custom GLBs can be expensive on long routes.</p>
 ${toggle("shadow", "Shadow eligible", true)}
 <p class="hint">Uses aerial tree detections within the terrain corridor. AC retains original scenery.</p></details>
-${select("paving", "GLB asphalt", ["City Street · 2K PBR", "Procedural · smaller", "Custom maps"])}
+${select("paving", "GLB asphalt", ["City Street · 2K PBR", "Procedural · smaller", "Custom maps", "Track asphalt · 1K PBR", "Worn asphalt · 1K PBR"])}
 <details><summary>Materials</summary>
-<p class="hint">City Street is built in. Procedural uses up to 512 px road textures. Photo sections retain aerial color. KN5 uses the original road surface settings.</p>
+<p class="hint">High embeds all three layers of the selected road finish. Compact uses procedural asphalt up to 512 px. KN5 uses the original road surface settings.</p>
 ${range("rough", "Roughness factor", 1, 0, 1, 0.01)}
-${file("color", "Asphalt color")}${file("normal", "Asphalt normal (GL)")}${file("roughness", "Asphalt roughness")}
+<label>Import road set · Megascans or PBR<input type="file" multiple accept="image/png,image/jpeg,image/webp" id="roadSet"></label>
+<p class="hint" id="roadSetHint">Choose one set of base color, normal and roughness files together. Use the fields below to override individual maps.</p>
+${file("color", "Asphalt color")}${file("normal", "Asphalt normal")}${file("roughness", "Asphalt roughness")}
+${select("normalFormat", "Normal format", ["OpenGL", "DirectX · flip green"])}
 ${range("tile", "Road UV multiplier", 1, 0.1, 16, 0.1)}
 ${range("bark", "Bark repeat multiplier", 1, 0.1, 8, 0.1)}
 ${toggle("detail", "Terrain detail", true)}
@@ -85,9 +90,39 @@ $("mm-preset").onchange = () => {
   $("mm-source").value = "0";
   $("portrait").replaceChildren();
 };
+function normalFormat(file) {
+  $("mm-normalFormat").value = /directx|normal[_ -]?dx|[_ -]dx[_.-]/i.test(file.name) ? "1" : "0";
+}
+$("roadSet").onchange = (event) => {
+  const files = [...event.target.files], slots = {
+    color: /albedo|base[ _-]?colou?r|diffuse|[_ -]diff[_.-]/i,
+    normal: /normal|[_ -](?:nrm|nor)(?:[_ -]?(?:gl|dx))?[_.-]/i,
+    roughness: /roughness|[_ -](?:rough|orm|ordp)[_.-]/i,
+  };
+  const picked = {};
+  for (const [key, pattern] of Object.entries(slots)) {
+    const matches = files.filter(f => pattern.test(f.name));
+    if (matches.length !== 1) {
+      $("roadSetHint").textContent = "Select exactly one " + key + " map along with the rest of the set. Previous settings retained.";
+      return;
+    }
+    picked[key] = matches[0];
+  }
+  for (const [key, file] of Object.entries(picked)) {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    $("mm-" + key).files = transfer.files;
+  }
+  normalFormat(picked.normal);
+  $("mm-paving").value = "2";
+  $("roadSetHint").textContent = "Three maps loaded. Check the normal format below. Use High quality for custom maps.";
+};
 for (const key of ["color", "normal", "roughness"]) {
   $("mm-" + key).addEventListener("change", (e) => {
-    if (e.target.files.length) $("mm-paving").value = "2";
+    if (e.target.files.length) {
+      $("mm-paving").value = "2";
+      if (key === "normal") normalFormat(e.target.files[0]);
+    }
   });
 }
 $("mm-mode").value = "1";
@@ -219,7 +254,7 @@ function imageCanvas(img) {
   else ctx.drawImage(img, 0, 0);
   return c;
 }
-async function surface(source, color, tile) {
+async function surface(source, color, tile, flipGreen = false) {
   const pic = await createImageBitmap(
     source instanceof File
       ? source
@@ -227,6 +262,14 @@ async function surface(source, color, tile) {
   );
   const map = new T.CanvasTexture(imageCanvas(pic));
   pic.close();
+  if (flipGreen) {
+    // glTF stores a scalar normal strength, so a negative Y scale is lost
+    // on export. Convert DirectX normals in the actual embedded pixels.
+    const ctx = map.image.getContext("2d");
+    const pixels = ctx.getImageData(0, 0, map.image.width, map.image.height);
+    for (let i = 1; i < pixels.data.length; i += 4) pixels.data[i] = 255 - pixels.data[i];
+    ctx.putImageData(pixels, 0, 0);
+  }
   map.flipY = false;
   map.wrapS = map.wrapT = T.RepeatWrapping;
   map.repeat.setScalar(tile);
@@ -252,25 +295,37 @@ export async function prepare(p, r, s, info, progress) {
         : {};
   for (const key of ["color", "normal", "roughness"]) {
     if (!source[key]) continue;
-    const tex = await surface(source[key], key === "color", s.tile);
+    const tex = await surface(source[key], key === "color", 1, key === "normal" && s.paving === 2 && s.normalFormat === 1);
     tex.name = "Asphalt_" + key;
     if (s.paving === 0) tex.userData.mimeType = "image/jpeg";
     maps[key === "color" ? "map" : key + "Map"] = tex;
   }
   // Share one PBR material across road chunks so the packed texture is encoded once.
-  const road = maps.map
+  let road = maps.map
     ? new T.MeshStandardMaterial({
         ...maps,
         name: s.paving === 0 ? "CityStreet_2K" : "Custom_asphalt",
         roughness: s.rough,
       })
     : null;
+  const asphalt = {3: "asphalt_track", 4: "worn_asphalt"}[s.paving];
+  if (asphalt) {
+    road = (await finishMaterial(s, asphalt)).clone();
+    road.roughness = s.rough;
+  }
+  if (road && s.paving !== 2) road.normalScale.setScalar(.48);
   if (road?.roughnessMap) road.metalnessMap = road.roughnessMap;
   const compact = new Map();
-  const dirt = s.detail ? await surface("dirt_normal.jpg", false, 1) : null;
-  if (dirt) dirt.channel = 1;
-  const grass = s.detail ? await surface("grass.jpg", true, 1) : null;
-  const soil = s.detail ? await surface("dirt_color.jpg", true, 1) : null;
+  // Only aerial and legacy compact surfaces need the fallback maps.
+  const fallback = new Map();
+  async function detailMap(file, color) {
+    if (!fallback.has(file)) {
+      const map = await surface(file, color, 1);
+      map.channel = 1;
+      fallback.set(file, map);
+    }
+    return fallback.get(file);
+  }
   for (const m of p.records) {
     const kind = m.userData.kind;
     if (
@@ -287,16 +342,12 @@ export async function prepare(p, r, s, info, progress) {
         (kind === "SIDE_ROAD" &&
           /^(side_photo_|road_)/.test(m.material.name))) &&
       (!s.compact || !m.material.name.startsWith("road_photo_"));
-    if (paved && road && s.paving === 0) {
-      const pos = m.geometry.attributes.position,
-        uv = new Float32Array(pos.count * 2);
-      for (let j = 0; j < pos.count; j++) {
-        uv[2 * j] = pos.getX(j) / 3.5;
-        uv[2 * j + 1] = pos.getZ(j) / 3.5;
-      }
-      m.geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
+    if (paved && !m.userData.alley && s.paving !== 1) {
+      tileSurface(m.geometry, (asphalt ? 2 : 3.5) / s.tile);
     }
     if (paved && road && !m.userData.alley) {
+      if (asphalt) m.userData.finish = asphalt;
+      if (s.paving === 2 && maps.normalMap && maps.roughnessMap) m.userData.finish = "Custom_asphalt";
       m.material = road;
       m.userData.surface = road.name;
     }
@@ -324,10 +375,12 @@ export async function prepare(p, r, s, info, progress) {
         mat.map.userData.mimeType = "image/jpeg";
         compact.set(mat, true);
       }
-      if (mat.map) mat.map.repeat.setScalar(s.tile);
+      if (mat.map && s.paving === 1) mat.map.repeat.setScalar(s.tile);
       Object.assign(mat, maps, { roughness: s.rough });
     }
-    if (s.detail && ["TERRAIN", "VERGE"].includes(kind)) {
+    if (s.detail && ["TERRAIN", "VERGE"].includes(kind) &&
+        !mat.name.startsWith("ground95_") &&
+        (s.compact || !["grass", "verge"].includes(mat.name))) {
       let a = m.geometry.attributes.position,
         u = new Float32Array(a.count * 2);
       for (let i = 0; i < a.count; i++) {
@@ -335,11 +388,10 @@ export async function prepare(p, r, s, info, progress) {
         u[i * 2 + 1] = a.getZ(i) / s.metres;
       }
       m.geometry.setAttribute("uv1", new T.BufferAttribute(u, 2));
-      mat.normalMap = dirt;
+      mat.normalMap = await detailMap("dirt_normal.jpg", false);
       mat.normalScale.setScalar(0.35);
       if (["grass", "verge"].includes(mat.name)) {
-        mat.map = mat.name === "grass" ? grass : soil;
-        mat.map.channel = 1;
+        mat.map = await detailMap(mat.name === "grass" ? "grass.jpg" : "dirt_color.jpg", true);
       }
     }
     m.userData.alphaMask = mat.alphaTest > 0;
@@ -351,6 +403,23 @@ export async function prepare(p, r, s, info, progress) {
   if(r.plan.crossings?.length&&!p.records.some(m=>m.userData.kind==="STRUCTURE"))throw Error("Crossing geometry missing. Install the full Map Maker 9.4 package.");
   await chevrons(p,r,s);
   p.forest = await forest(p, r, s);
+  p.blendedGround = blendTerrain(T,p.records,s.metres,false,p.forest.layer.children);
+  if (p.blendedGround) {
+    for(const m of p.records) if(m.userData.terrainBlend){
+      delete m.userData.finish;
+      if(m.material.normalMap && m.material.roughnessMap) m.userData.finish="TerrainBlend95";
+    }
+    p.surfaceUsage={};
+    for(const m of p.records) if(m.userData.finish){
+      const key=m.userData.finish;
+      p.surfaceUsage[key]=(p.surfaceUsage[key]||0)+1;
+    }
+  }
+  if (s.detail && p.blendedGround) {
+    const route=r.plan.samples.map(q=>({position:[q.pos[0],q.h,-q.pos[1]],width:q.width}));
+    try { p.landscape=await dressLandscape(T,p.visual,route,new T.GLTFLoader(),true); }
+    catch(err){console.warn('Landscape detail unavailable',err);}
+  }
   // Generate the tangent basis from the normal map's UV set.
   p.visual.traverse((m) => {
     if (!m.isMesh || !m.material.normalMap) return;
@@ -418,7 +487,7 @@ function metadata(r, p, s) {
     .map((n) => ({ name: n.name, matrix: Array.from(n.transform) }));
   const chunks = [];
   p.visual.traverse((m) => {
-    if (!m.isMesh) return;
+    if (!m.isMesh || m.userData.landscape) return;
     if (m.isInstancedMesh) m.computeBoundingBox();
     else m.geometry.computeBoundingBox();
     let box = m.isInstancedMesh ? m.boundingBox : m.geometry.boundingBox;
@@ -431,7 +500,7 @@ function metadata(r, p, s) {
     });
   });
   return {
-    version: 1,mapId:crypto.randomUUID(),builder:"9.5",
+    version: 1,landscape:!!s.detail,mapId:crypto.randomUUID(),builder:"9.5",
     name: p.info.options.name,
     origin: r.proj.origin,
     crs: "WGS84 lon/lat, local Web Mercator offsets scaled by cos(origin latitude)",
@@ -444,7 +513,7 @@ function metadata(r, p, s) {
     climb: r.stats.climb,
     descent: r.stats.climb + points[0].position[1] - points.at(-1).position[1],
     surface: p.info.options.roadSurface,
-    asphalt: ["City Street 2K", "Procedural 512", "Custom"][s.paving],
+    asphalt: ["City Street 2K", "Procedural 512", "Custom", "Track asphalt", "Worn asphalt"][s.paving],
     start,
     finish,
     anchors,
@@ -465,7 +534,14 @@ function portable(p, meta, s) {
   scene.name = meta.name;
   scene.userData = { track: meta };
   for (const m of p.visual.children)
-    if (m !== p.forest.layer) scene.add(m.clone());
+    if (m !== p.forest.layer && !m.userData.runtimeLandscape) {
+      const copy=m.clone();
+      if(copy.geometry?.attributes.roadSection){
+        copy.geometry=copy.geometry.clone();
+        copy.geometry.deleteAttribute('roadSection');
+      }
+      scene.add(copy);
+    }
   if (!(s.shared && s.format === 2))
     for (const m of p.forest.layer.children) {
       if (s.mode) {
@@ -629,6 +705,7 @@ export async function save(p, r, s, zip, progress) {
   const stat = {builder:"9.5",structureMeshes:p.records.filter(m=>m.userData.kind==="STRUCTURE").length,
     ...r.stats,
     surfaceMeshes: p.surfaceUsage,
+    blendedTerrainMeshes: p.blendedGround,
     accuracy: r.plan.accuracy,
     imagery: p.info.imagery,
     dem: p.info.dem,
@@ -771,6 +848,7 @@ export async function save(p, r, s, zip, progress) {
             ? "Original cards"
             : "Procedural",
       treeDetail: p.forest.counts,
+      sidewaysLandscape: p.landscape,
       legacyCards: p.forest.cards,
       instances: p.forest.placements.reduce((a, v) => {
         let k = meta.assets[v.id].kind;
@@ -822,14 +900,14 @@ export async function save(p, r, s, zip, progress) {
       " chunks using lower zoom · OSM details " +
       g.osmDetails;
   }
+  if (stat.blendedTerrainMeshes)
+    $("sourceSummary").textContent += " · " + stat.blendedTerrainMeshes + " terrain meshes blended";
   if (stat.verifiedMaterials?.length)
     $("sourceSummary").textContent +=
       " · " +
       stat.verifiedMaterials.length +
       " embedded PBR finishes verified" +
-      (stat.verifiedMaterials.includes("CityStreet_2K")
-        ? " · City Street asphalt"
-        : "");
+      " · " + stat.asphalt;
   if (s.format !== 1 && r.plan.crossings?.length)
     $("sourceSummary").textContent +=
       " · " +
@@ -904,6 +982,12 @@ function verifyFinishes(bytes, p) {
   const json = JSON.parse(
     new TextDecoder().decode(bytes.subarray(20, 20 + view.getUint32(12, true))),
   );
+  if (p.blendedGround) {
+    const terrain = json.meshes.flatMap(m => m.primitives)
+      .filter(x => json.materials[x.material]?.name === "TerrainBlend95");
+    if (!terrain.length || terrain.some(x => x.attributes.COLOR_0 == null || x.attributes.TEXCOORD_0 == null))
+      throw Error("Missing terrain colors or UVs after compression. Export stopped.");
+  }
   const used = new Set(
     json.meshes.flatMap((m) => m.primitives.map((x) => x.material)),
   );
@@ -924,6 +1008,8 @@ function verifyFinishes(bytes, p) {
       mat?.normalTexture,
       pbr?.metallicRoughnessTexture,
     ]) {
+      if (entry && (entry.texCoord ?? 0) !== (pbr?.baseColorTexture?.texCoord ?? 0))
+        throw Error("Mismatched PBR texture coordinates for " + name + ". Export stopped.");
       const image = json.images?.[json.textures?.[entry?.index]?.source];
       if (!json.bufferViews?.[image?.bufferView]?.byteLength)
         throw Error(

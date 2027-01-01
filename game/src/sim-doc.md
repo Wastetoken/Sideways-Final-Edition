@@ -1,3 +1,53 @@
+# Current driving model
+
+The regular game and Map Maker both start Rapier before a run. Each tick is 1/60 s.
+The driver commands the full rack at every speed. Tire forces alone rotate the
+free chassis. Signed wheel speeds and two-axis tire slip determine how much
+grip is available under braking, coasting and power. A sustained steering input
+can spin the car. Scoring pauses during a possible 360 and resumes on a catch.
+The steering rate slider affects the rack independently of the angle setting.
+The outer wheel follows the measured track and wheelbase through Ackermann geometry.
+
+Drive torque is limited by the axle rating and the available power in each gear.
+The rating depends on static rear load and tire package. Revs follow the driven
+tires with an idle floor that eases off as the clutch engages. Rear tire grip
+changes both traction and lateral capacity. Cornering stiffness controls how
+fast lateral force builds with slip angle. The tuning settings apply across cars.
+Reset stock tune restores the stock driveline.
+
+Recorded engine audio reads the vehicle's RPM, gear, pedal, engine load and
+limiter state on each physics tick. All current builds use a simulation idle
+of 1,100 RPM and a cutoff at 7,500 RPM. The limiter sample requires both a
+powered cut and actual redline RPM. Throttle release, handbrake and respawn
+clear it. The engine-audio-test script checks this through the mixer.
+
+Use C to cycle views. Hold V in Chase or Hood to look behind the car.
+The chase rig smooths heading and height independently, follows the road grade
+and widens its field of view with speed. High Chase retains an elevated view.
+The Trackside camera holds a fixed position and cuts as the vehicle passes.
+
+Standard gamepads use the left stick, right trigger
+for throttle, left trigger for braking or reverse, and the bottom face button
+for the handbrake. Keyboard and touch input remain available.
+
+Each wheel has a signed tread speed in m/s. Power, braking and road friction
+accelerate the wheels. Longitudinal slip and lateral slip share one tire curve.
+Contact forces act on the road plane at the tires. A wheel with no normal load
+produces no traction. Springs, dampers, anti-roll bars and chassis inertia determine
+attitude and weight transfer. No torque targets a yaw rate or catches a slide.
+Geometry recovery remains enabled when the car leaves a generated mesh.
+
+Run the scripts in game/scripts with Node 24. The launch test checks
+dry launches and held turns. The tuning test exercises each control at both
+endpoints and checks for a measurable change in motion. The benchmark writes the garage
+values from 32 vehicle profiles at two scales with three power configurations.
+The values describe the simulation. The road test checks a deliberately missed
+catch. The benchmark also runs an early countersteer with a shorter handbrake tap
+and compares it to releasing the wheel. The direct-drive test checks steering,
+trigger mapping, tire locking, coasting on slopes and the packaged Ridge profile.
+
+## Historical notes for earlier versions
+
 # Sim baseline — SIDEWAYS-DRIFT.JS movement model (frozen)
 
 Source of truth: `components/GameCanvas.tsx` → `updatePhysics()` in

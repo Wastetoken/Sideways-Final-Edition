@@ -8,7 +8,7 @@
     <title>Map Maker V9.5 · SIDEWAYS</title>
 
     <script type="module" crossorigin
-    src="./index-B7pfWUi8.js?v=95-worldgen1">
+    src="./index-B7pfWUi8.js?v=97-road">
 </script>
 
 <link rel="stylesheet" crossorigin
@@ -173,6 +173,7 @@
             <summary>Road geometry</summary>
             <div class="grid2">
               <label class="field">Line smoothing (m) <input id="lineSmoothing" type="number" min="0" max="20" step="1" value="2" /></label>
+              <label class="field">Terrain road grade (%) <input id="roadGrade" type="number" min="0" max="40" step="1" value="5" title="Rounds crests and limits grades on generated roads. Set 0 to keep original relief. File elevations, crossings and roundabouts are preserved." /></label>
               <label class="field">Elevation smoothing (m) <input id="elevationSmoothing" type="number" min="0" max="80" step="1" value="5" /></label>
               <label class="field">Pit boxes <input id="pitCount" type="number" min="1" max="24" step="1" value="8" /></label>
               <label class="field">Verge width (m) <input id="vergeWidth" type="number" min="0" max="5" step="0.5" value="1.5" /></label>

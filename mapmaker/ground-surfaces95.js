@@ -48,7 +48,18 @@ function inside(x,y,ring){let yes=false;for(let i=0,j=ring.length-1;i<ring.lengt
 export function makeClassifier(tiles,features,local,buildings=[]){
   const grids=new Map(), bins=new Map(), large=[], cell=40;
   for(const t of tiles){if(!grids.has(t.span))grids.set(t.span,new Map());grids.get(t.span).set(`${Math.floor(t.chunk.minX/t.span)},${Math.floor(t.chunk.minY/t.span)}`,t);}
-  const ordered=[...grids].sort((a,b)=>a[0]-b[0]);
+  const ordered=[...grids].sort((a,b)=>a[0]-b[0]).map(([span,grid])=>[span,grid,span/grid.values().next().value.w]);
+  // Mixed pixels, granite and shaded trees are not reliable evidence of
+  // pavement. Hard surfaces require an explicit mapped polygon. Fill uncertain
+  // pixels from neighbouring vegetation measurements, including across tiles.
+  function vegetation(grid,span,x,y){
+    const tile=grid.get(`${Math.floor(x/span)},${Math.floor(y/span)}`);
+    if(!tile)return 0;
+    const ix=clamp(Math.floor((x-tile.chunk.minX)*tile.w/span),0,tile.w-1);
+    const iy=clamp(Math.floor((tile.chunk.maxY-y)*tile.w/span),0,tile.w-1);
+    const v=tile.data[iy*tile.w+ix];
+    return v===1?1:v===2?-1:0;
+  }
   function register(ring,kind,priority){
     if(ring.length<3||ring.some(p=>!p.every(Number.isFinite)))return;
     let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
@@ -68,11 +79,16 @@ export function makeClassifier(tiles,features,local,buildings=[]){
       if(inside(x,y,f.ring))chosen=f;
     }
     if(chosen){if(count)stats.mapped++;return chosen.kind;}
-    for(const [span,grid] of ordered){const tile=grid.get(`${Math.floor(x/span)},${Math.floor(y/span)}`);if(!tile)continue;
-      const ix=clamp(Math.floor((x-tile.chunk.minX)*tile.w/span),0,tile.w-1),iy=clamp(Math.floor((tile.chunk.maxY-y)*tile.w/span),0,tile.w-1);
-      const k=tile.data[iy*tile.w+ix];if(k){if(count)stats.imagery++;return kinds[k-1];}break;
+    for(const [span,grid,step] of ordered){
+      let vote=vegetation(grid,span,x,y);
+      if(!vote){
+        for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)
+          vote+=vegetation(grid,span,x+i*step,y+j*step);
+      }
+      if(vote){if(count)stats.imagery++;return vote>0?'grass':'dirt';}
     }
-    if(count)stats.fallback++;return ordered.length?'dirt':'grass';
+    if(count)stats.fallback++;
+    return 'grass';
   }
   return {classify,stats};
 }

@@ -1,3 +1,4 @@
+import {launch as CARS} from './roster.js';
 import { applyBuild, finishRun } from './progression.js';
 import { createRaceMenu } from './raceMenu.js';
 import { rounds, modes, amount, runValue } from './championship.js';
@@ -5,7 +6,7 @@ let raceMenu;
 /* warehouse-v5 */
 import { Game } from './game.js';
 import { GameAudio } from './audio.js';
-import { DRIFT_DEFAULTS, ensureRapier, setGroundSampler, setGroundSamplerEx, setGroundScale, setWorldScale, getBodyState, getPhysicsBackend } from './physics.js';
+import { BUILD, DRIFT_DEFAULTS, REDLINE_RPM, setupValues, ensureRapier, setGroundSampler, setGroundSamplerEx, setGroundScale, setWorldScale, getBodyState, getPhysicsBackend } from './physics.js';
 import { defaultTrack, DEFAULT_IDS } from './tracks.js';
  import { store } from './store.js';
  import { createNet, trackName, trophyFor } from './net.js';
@@ -27,100 +28,66 @@ let view3d = null, view3dLoading = false;
 let driveTrackId = 'sideways';
 let driveMode = 'freeroam';
 let carIdx = 0; // index into CARS (persisted via settings.car)
-let settings = { zoom: 0.55, muted: false, view: 'chase', tune: {}, car: 'cheby', mods: { ...LEVIN_DEFAULTS }, owned: {}, wallet: 0, timeOfDay: 'day', weather: 'clear' };
-const CARS = [
-  { id:'cheby',name:'Chevelle',sub:'V8 · RWD',blurb:'Classic muscle',img:'src/car-cheby.jpg' },
-  { id:'subie',name:'Subie',sub:'Time attack · RWD',blurb:'Compact drift build',img:'src/car.png' },
-  { id: 'fard', name: 'Fard', sub: 'V8 · RWD', blurb: 'Black notchback. Exposed engine, big wing.', img: 'src/car-fard.jpg' },
-  { id: 'e46', name: 'BMW M3 E46', sub: 'I6 · RWD', blurb: 'Track coupe.', img: 'src/car-e46.jpg' },
-  { id: 'bmv', name: 'BMV', sub: 'I6 · RWD', blurb: 'Orange widebody. Track stance, race livery.', img: 'src/car-bmv.jpg' },
-];
+let settings = { zoom: 0.55, muted: false, view: 'chase', tune: {}, car: 'ae86', mods: { ...LEVIN_DEFAULTS }, owned: {}, wallet: 0, timeOfDay: 'day', weather: 'clear' };
+
 let menuScreenId = 'garage', trackIdx = 0, garage = null;
 
 // ---------- CAR TUNE (owner's params, user numbers; applied live) ----------
-// Same 8 fields + ranges as the original settings modal. Applied live onto
-// game.params (which stepCar reads every frame); defaults stay in physics.
-// v2 model: each knob still does what its label says (see physics.js for
-// the mapping: acceleration/braking/top-speed/steer-authority/rear-loosen).
+// Keep saved slider keys and display the same coefficients the sim uses.
+const pct=n=>Math.round(n*100)+'%';
 const TUNE_DEFS = [
-  { key: 'maxSpeed', label: 'Max speed', min: 3, max: 7, step: 0.5, group: 'Perf',
-    lo: '← tops out early', hi: 'long legs →',
-    tips: [
-      'SHORT LEGS: tops out early, punch unchanged — ideal for tight tracks. Hitting the limiter on a straight? slide right.',
-      'MID: stretches out on straights with the same punch — the sweet spot for most tracks.',
-      'LONG LEGS: big top end for speedways, punch unchanged — too fast for the corners? slide left.',
-    ] },
-  { key: 'accelerationFactor', label: 'Acceleration', min: 0.1, max: 0.3, step: 0.01, group: 'Perf',
-    lo: '← gentle launch', hi: 'violent →',
-    tips: [
-      'GENTLE: soft launch, tail planted — drift dying mid-corner for lack of power? slide right.',
-      'MID: stock punch — breaks the rear loose without instant spin.',
-      'VIOLENT: lights up the rears — throttle snapping the tail loose? slide left.',
-    ] },
-  { key: 'maxReverseSpeed', label: 'Reverse speed', min: -8, max: -2, step: 0.5, group: 'Perf',
-    lo: '← fast reverse', hi: 'gentle →',
-    tips: [
-      'FAST: lively backing up — reverse feels twitchy? slide right.',
-      'MID: useful reverse legs without drama.',
-      'GENTLE: calm reversing — need more backing-up legs? slide left.',
-    ] },
-  { key: 'driftFactor', label: 'Drift factor (loose vs tight)', min: 0.6, max: 3.5, step: 0.05, group: 'Hand',
-    lo: '← tight, planted', hi: 'loose, tail-happy →',
-    tips: [
-      'TIGHT: rear planted, slides catch themselves — pushing wide / understeer? slide right.',
-      'MID: steps out under power, gathers with a lift or a touch of opposite lock.',
-      'LOOSE: big angle on demand — oversteer / spinning? slide left.',
-    ] },
-  { key: 'turnFactor', label: 'Turn speed', min: 0.08, max: 0.6, step: 0.01, group: 'Hand',
-    lo: '← calm, pushes wide', hi: 'darty →',
-    tips: [
-      'CALM: lazy turn-in, pushes wide — nose won\'t bite? slide right.',
-      'MID: stock bite — points and holds a line.',
-      'DARTY: instant bite, rotates hard — nervous or snappy? slide left.',
-    ] },
-  { key: 'oversteer', label: 'Traction loss (oversteer)', min: 0.5, max: 2.9, step: 0.05, group: 'Hand',
-    lo: '← grippy rear', hi: 'tail-happy →',
-    tips: [
-      'GRIPPY: rear stays under you — won\'t rotate? slide right (or add Drift factor).',
-      'MID: tail moves around but comes back.',
-      'TAIL-HAPPY: steps out and stays out — fighting oversteer / spins? slide left.',
-    ] },
-  { key: 'decelerationFactor', label: 'Braking power', min: 0.04, max: 0.34, step: 0.01, group: 'Hand',
-    lo: '← long braking', hi: 'strong bite →',
-    tips: [
-      'LONG: braking zones stretch — overshooting corners? slide right.',
-      'MID: stock bite — sheds speed without drama.',
-      'STRONG: short stops, easy to unstick the rear — braking snaps the car? slide left.',
-    ] },
-  { key: 'eBrakeDecay', label: 'E-brake decay (ice ↔ stop)', min: 0.95, max: 0.999, step: 0.001, group: 'Hand',
-    lo: '← stops dead', hi: 'icy →',
-    tips: [
-      'STOPS DEAD: handbrake kills speed — slide dies to a crawl? slide right.',
-      'MID: pivots the car and keeps some roll — tap it mid-corner to tuck the nose.',
-      'ICY: keeps momentum for long slides — won\'t slow down? slide left.',
-    ] },
+  {key:'turnFactor',label:'Steering rate',min:.08,max:.6,step:.01,
+   lo:'Slower',hi:'Faster',value:t=>pct(t.rackRate),
+   tip:'Changes how fast the wheels turn in and unwind.'},
+  {key:'steeringTravel',label:'Maximum steering angle',min:18,max:58,step:1,
+   lo:'Short travel',hi:'Full lock',value:(_,v)=>v+'°',
+   tip:'Full input reaches this inner wheel angle at every speed.'},
+  {key:'diffLock',label:'Differential lock',min:0,max:100,step:5,
+   lo:'Open',hi:'Tight',value:(_,v)=>v+'%',
+   tip:'Higher lock transfers more torque between the rear wheels under power.'},
+  {key:'driftFactor',label:'Rear tire grip',min:.6,max:3.5,step:.05,
+   lo:'More grip',hi:'Easier breakaway',value:t=>pct(t.rearGrip),
+   tip:'Adjusts cornering grip. Lower settings also reduce straight-line traction more gradually.'},
+  {key:'oversteer',label:'Rear cornering stiffness',min:.5,max:2.9,step:.05,
+   lo:'Firm',hi:'Soft',value:t=>pct(t.rearStiffness),
+   tip:'Softer rear tires build lateral force more slowly and allow more rotation.'},
+  {key:'accelerationFactor',label:'Drive torque',min:.1,max:.3,step:.01,group:'Perf',
+   lo:'Gentle',hi:'Aggressive',value:t=>pct(t.axleTorque)+' torque · '+pct(t.drive)+' power limit',
+   tip:'Sets midrange torque and peak power relative to the fitted engine. Launch clutch engagement builds progressively.'},
+  {key:'maxSpeed',label:'Gearing',min:3,max:7,step:.5,group:'Perf',
+   lo:'Short',hi:'Tall',value:t=>Math.round(225*t.gearing)+' km/h',
+   tip:'Shows fifth gear at redline. Shorter gearing increases wheel torque and shifts earlier.'},
+  {key:'abs',label:'Anti-lock brakes',min:0,max:1,step:1,group:'Perf',
+   lo:'Off',hi:'On',value:(_,v)=>v?'On':'Off',
+   tip:'Pulses the foot brake at each slipping wheel. The handbrake always bypasses ABS.'},
+  {key:'brakeBias',label:'Front brake bias',min:50,max:80,step:1,group:'Perf',
+   lo:'More rear',hi:'More front',value:(_,v)=>v+'%',
+   tip:'More front bias keeps the rear settled. Shift rearward to rotate on entry.'},
+  {key:'decelerationFactor',label:'Brake pressure',min:.04,max:.34,step:.01,group:'Perf',
+   lo:'Light',hi:'Heavy',value:t=>pct(t.brake),
+   tip:'Higher pressure slows the car harder until the tires lock.'},
+  {key:'eBrakeDecay',label:'Handbrake pressure',min:.95,max:.999,step:.001,group:'Perf',
+   lo:'Lock quickly',hi:'Light drag',value:t=>pct(t.hand),
+   tip:'Sets how sharply a tap of the handbrake slows the rear wheels.'},
+  {key:'maxReverseSpeed',label:'Reverse gearing',min:-8,max:-2,step:.5,group:'Perf',
+   lo:'Fast',hi:'Slow',value:t=>(3.6*t.reverse).toFixed(1)+' km/h',
+   tip:'Sets the reverse gear limit. Stop and press the brake again to back up.'}
 ];
-const tuneDef = (key) => TUNE_DEFS.find(d => d.key === key);
-// Clamped into the slider range so old/stale saves (e.g. above a lowered max)
-// can never wedge the slider or the sim — touching the slider re-saves clean.
-const tuneVal = (key) => {
-  const raw = (settings.tune && settings.tune[key] !== undefined) ? settings.tune[key] : DRIFT_DEFAULTS[key];
-  const d = tuneDef(key);
-  return d ? Math.max(d.min, Math.min(d.max, +raw)) : raw;
-};
-// Position zone of a tune value in its range: 0 = low third, 1 = mid, 2 = high.
-const tuneZone = (d, v) => {
-  const f = ((+v - d.min) / (d.max - d.min));
-  return f < 0.34 ? 0 : (f < 0.67 ? 1 : 2);
-};
-const tuneTip = (d, v) => (d.tips ? d.tips[tuneZone(d, v)] : '');
+document.body.dataset.physics=BUILD;
+function tuneVal(d) {
+  const raw=settings.tune?.[d.key];
+  return Number.isFinite(raw) ? Math.max(d.min, Math.min(d.max,raw)) : DRIFT_DEFAULTS[d.key];
+}
+function tuneReadout(d,v) {
+  return d.value(setupValues({...DRIFT_DEFAULTS,[d.key]:v}),v);
+}
 function applyTune() {
   if (!game) return;
   Object.assign(game.params, DRIFT_DEFAULTS);
-  for (const d of TUNE_DEFS) game.params[d.key] = tuneVal(d.key);
+  for (const d of TUNE_DEFS) game.params[d.key] = tuneVal(d);
   applyBuild(game.params,settings.car);
   Object.assign(game.params, { zoom: settings.zoom });
-  game.params.weatherWetness = weatherProfile(settings.weather).wetness;
+  game.params.weatherWetness = weatherProfile(currentWeather()).wetness;
   game.params.weatherWetnessTarget = game.params.weatherWetness;
   if (game.score) game.score.maxSpeed = game.params.maxSpeed;
 }
@@ -133,10 +100,11 @@ function buildTuneUI() {
     lab.textContent = d.label;
     const out = document.createElement('output');
     out.id = 'tuneOut_' + d.key;
-    out.textContent = tuneVal(d.key);
+    out.textContent = tuneReadout(d,tuneVal(d));
     const inp = document.createElement('input');
+    inp.id='tune_'+d.key; lab.htmlFor=inp.id;
     inp.type = 'range'; inp.min = d.min; inp.max = d.max; inp.step = d.step;
-    inp.value = tuneVal(d.key);
+    inp.value = tuneVal(d);
     // Direction ends: what each side of the slider means (always visible).
     const dirs = document.createElement('div');
     dirs.className = 'tuneDirs';
@@ -145,18 +113,15 @@ function buildTuneUI() {
     const hiEl = document.createElement('span');
     hiEl.textContent = d.hi || '';
     dirs.append(loEl, hiEl);
-    // Live expectation: what the CURRENT position does + symptom pointers
-    // (oversteer/understeer/power), refreshed on every slide.
     const hint = document.createElement('div');
     hint.className = 'tuneHint';
     hint.id = 'tuneHint_' + d.key;
-    hint.textContent = tuneTip(d, tuneVal(d.key));
+    hint.textContent = d.tip;
     inp.oninput = () => {
       const v = Number(inp.value);
       settings.tune[d.key] = v;
       store.saveSettings(settings);
-      out.textContent = v;
-      hint.textContent = tuneTip(d, v);
+      out.textContent = tuneReadout(d,v);
       applyTune();
     };
     row.append(lab, out, inp, dirs, hint);
@@ -168,6 +133,7 @@ function buildTuneUI() {
     syncTuneUI();
     applyTune();
   };
+  $('tuneModal').querySelector('h2').textContent='Car tune · '+BUILD;
   $('tuneClose').onclick = () => { $('tuneModal').hidden = true; };
   $('tuneBtn').onclick = () => { $('tuneModal').hidden = false; };
   const tuneMenuBtn = $('tuneMenuBtn');
@@ -177,10 +143,9 @@ function syncTuneUI() {
   for (const d of TUNE_DEFS) {
     const out = document.querySelector('#tuneOut_' + d.key);
     const inp = out ? out.parentElement.querySelector('input') : null;
-    if (out) out.textContent = tuneVal(d.key);
-    if (inp) inp.value = tuneVal(d.key);
-    const hint = document.querySelector('#tuneHint_' + d.key);
-    if (hint) hint.textContent = tuneTip(d, tuneVal(d.key));
+    if (out) out.textContent = tuneReadout(d,tuneVal(d));
+    if (inp) inp.value = tuneVal(d);
+
   }
 }
 
@@ -198,8 +163,9 @@ const LIGHT_DEFS = [
   { key: 'expo', label: 'Exposure', min: 0.4, max: 1.6, step: 0.05 },
   { key: 'shadows', label: 'Moon shadows (night)', type: 'check' },
   { key: 'fog', label: 'Fog', min: 0, max: 0.001, step: 0.00002 },
-  { key: 'head', label: 'Headlights (night)', min: 0, max: 4000, step: 50 },
-  { key: 'cone', label: 'Headlight cone (night)', min: 0.2, max: 1.0, step: 0.02 },
+  { key: 'motionBlur', label: 'Motion blur', min: 0, max: 2, step: 0.1 },
+  { key: 'head', label: 'Headlights', min: 0, max: 4000, step: 50 },
+  { key: 'cone', label: 'Headlight cone', min: 0.2, max: 1.0, step: 0.02 },
   { key: 'stad', label: 'Stadium floods (night)', min: 0, max: 4000, step: 50 },
   { key: 'floods', label: 'Stadium floodlights on/off', type: 'check' },
   { key: 'beam', label: 'Floodlight beams', min: 0, max: 1, step: 0.05 },
@@ -210,7 +176,7 @@ const LIGHT_DEFS = [
   { key: 'brake', label: 'Brake flare', min: 0, max: 8, step: 0.1 },
   { key: 'brakeIdle', label: 'Taillight idle glow', min: 0, max: 2, step: 0.05 },
 ];
-const LIGHT_FALLBACK = { moon: 1.0, amb: 0.45, expo: 1.0, shadows: 1, fog: 0.00026, head: 2000, cone: 0.6, stad: 1200, floods: 1, beam: 0.16, glow: 0.3, lamp: 3, bloom: 0.35, bloomT: 1.6, brake: 4, brakeIdle: 0.7 };
+const LIGHT_FALLBACK = { motionBlur: 1, moon: 1.0, amb: 0.45, expo: 1.0, shadows: 1, fog: 0.00026, head: 2000, cone: 0.6, stad: 1200, floods: 1, beam: 0.16, glow: 0.3, lamp: 3, bloom: 0.35, bloomT: 1.6, brake: 4, brakeIdle: 0.7 };
 const lightVal = (key) => {
   if (settings.light && settings.light[key] !== undefined) return settings.light[key];
   if (view3d && view3d.getLights) { try { return view3d.getLights()[key]; } catch {} }
@@ -282,7 +248,8 @@ function syncLightUI() {
 }
 
 // ---------- 3D presentation (reads sim state only; never touches physics) ----------
-const isMobileDevice = () => (window.matchMedia && matchMedia('(pointer:coarse)').matches) || Math.min(screen.width, screen.height) < 500;
+const isMobileDevice = () => (navigator.maxTouchPoints > 0 || 'ontouchstart' in window) &&
+  (window.matchMedia ? matchMedia('(pointer:coarse)').matches : Math.min(screen.width, screen.height) < 500);
 let view3dPromise = null; // shared in-flight creation (drive must await it, not bail to 2D)
 async function ensureView3D() {
   if (view3d) return view3d;
@@ -294,11 +261,11 @@ async function ensureView3D() {
     view3dPromise = (async () => {
       try {
         const { createView3D } = await import('./render3d.js');
-        view3d = await createView3D({ canvas: $('gameCanvas3d'), car: settings.car, night: !!settings.night, timeOfDay: settings.timeOfDay, weather: settings.weather, light: settings.light, onLightning: () => { try { audio && audio.weatherThunder(); } catch {} } });
+        view3d = await createView3D({ canvas: $('gameCanvas3d'), quality:settings.quality, car: settings.car, night: !!settings.night, timeOfDay: currentTimeOfDay(), weather: currentWeather(), light: settings.light, onLightning: () => { try { audio && audio.weatherThunder(); } catch {} } });
         window.__view3d = view3d; // console debug handle
         try { view3d.setQuality(settings.quality); } catch {}
-        try { view3d.setTimeOfDay(settings.timeOfDay || (settings.night ? 'night' : 'day')); } catch {}
-        try { view3d.setWeather(settings.weather || 'clear'); } catch {}
+        try { view3d.setTimeOfDay(currentTimeOfDay()); } catch {}
+        try { view3d.setWeather(currentWeather() || 'clear'); } catch {}
         try { view3d.setLights(settings.light || {}); } catch {}
         // keep ground texture fresh when async photo art arrives (presentation only)
         const origAddArt = game.addArt.bind(game);
@@ -327,7 +294,7 @@ function applyViewMode() {
   // follow rig. '2d' is only ever set at runtime when WebGL fails.
   const on = settings.view !== '2d' && view3d;
   if (on) {
-    try { view3d.setTimeOfDay(settings.timeOfDay || (settings.night ? 'night' : 'day')); } catch {}
+    try { view3d.setTimeOfDay(currentTimeOfDay()); } catch {}
   }
   game.view3d = on ? view3d : null;
   $('gameCanvas3d').hidden = !on;
@@ -365,7 +332,7 @@ function toggleFreeFly() {
   if (!view3d || typeof view3d.flyCam !== 'function') return;
   const s = view3d.flyCam();
   // Avoid carrying a held driving input into camera mode or back out.
-  if (game && game.input) for (const k of ['up','down','left','right','eBrake']) game.input[k] = false;
+  game?.clearControls();
   if ($('camBtn')) $('camBtn').textContent = 'CAM ' + (s.mode === 'fly' ? 'FREE' : (view3d.viewMode || 'CHASE').toUpperCase());
   syncCameraTools();
 }
@@ -409,11 +376,12 @@ function syncNightBtn() {
   const b = $('nightBtn');
   if (!b) return;
   const labels = { day: '☀️ Day', dawn: '🌄 Dawn', sunset: '🌇 Sunset', night: '🌙 Night' };
-  b.textContent = 'TIME · ' + (labels[settings.timeOfDay] || labels.day);
+  b.textContent = 'TIME · ' + (labels[currentTimeOfDay()] || labels.day);
   b.classList.toggle('on', !!settings.night);
 }
 function setTimeOfDay(mode) {
 
+  demoTime=null;
   settings.timeOfDay = ['day', 'dawn', 'sunset', 'night'].includes(mode) ? mode : 'day';
   settings.night = settings.timeOfDay === 'night';
   store.saveSettings(settings);
@@ -422,27 +390,36 @@ function setTimeOfDay(mode) {
 }
 function cycleTimeOfDay() {
   const modes = ['day', 'dawn', 'sunset', 'night'];
-  const i = Math.max(0, modes.indexOf(settings.timeOfDay || (settings.night ? 'night' : 'day')));
+  const i = Math.max(0, modes.indexOf(currentTimeOfDay()));
   setTimeOfDay(modes[(i + 1) % modes.length]);
 }
+// A shared drive link can audition weather without rewriting the
+// driver's saved preference. A manual change takes precedence.
+const linkedTime = new URLSearchParams(location.search).get('time');
+let demoTime = ['day','dawn','sunset','night'].includes(linkedTime) ? linkedTime : null;
+const currentTimeOfDay = () => demoTime ?? settings.timeOfDay;
+const linkedWeather = new URLSearchParams(location.search).get('weather');
+let demoWeather = ['clear','damp','rain','storm'].includes(linkedWeather) ? linkedWeather : null;
+const currentWeather = () => demoWeather ?? settings.weather;
 function syncWeatherBtn() {
   const b = $('weatherBtn');
   if (!b) return;
   const labels = { clear: '☀️ Clear', damp: '🌫 Damp', rain: '🌧 Rain', storm: '⛈ Storm' };
-  b.textContent = 'WEATHER · ' + (labels[settings.weather] || labels.clear);
-  b.classList.toggle('on', settings.weather === 'rain' || settings.weather === 'storm');
+  b.textContent = 'WEATHER · ' + (labels[currentWeather()] || labels.clear);
+  b.classList.toggle('on', currentWeather() === 'rain' || currentWeather() === 'storm');
 }
 function setWeather(mode) {
 
+  demoWeather = null;
   settings.weather = ['clear', 'damp', 'rain', 'storm'].includes(mode) ? mode : 'clear';
   store.saveSettings(settings);
-  if (game && game.params) game.params.weatherWetnessTarget = weatherProfile(settings.weather).wetness;
-  if (view3d) { try { view3d.setWeather(settings.weather); } catch {} }
+  if (game && game.params) game.params.weatherWetnessTarget = weatherProfile(currentWeather()).wetness;
+  if (view3d) { try { view3d.setWeather(currentWeather()); } catch {} }
   syncWeatherBtn();
 }
 function cycleWeather() {
   const modes = ['clear', 'damp', 'rain', 'storm'];
-  const i = Math.max(0, modes.indexOf(settings.weather || 'clear'));
+  const i = Math.max(0, modes.indexOf(currentWeather() || 'clear'));
   setWeather(modes[(i + 1) % modes.length]);
 }
 function setNight(n) {
@@ -505,7 +482,21 @@ function kickHwDetect() {
   } catch { setTimeout(run, 1000); }
 }
 
+// Direct links and builder transfers load the driving view first. Loading
+// the garage concurrently also creates a second WebGL context and car copy.
+const launchQuery=new URLSearchParams(location.search);
+const japaneseDrive=launchQuery.get('demo')==='japanese' && !launchQuery.has('map');
+let directEntry=japaneseDrive || ['ridge','slipstream'].includes(new URLSearchParams(location.search).get('demo')) ||
+  (new URLSearchParams(location.search).has('map') && !!window.opener);
+function openGarage() {
+  ensureGarage().then(() => { if(!driveBusy&&body.dataset.screen==='menu'){menuScreen('garage'); renderPrompt();} })
+    .catch(e=>{console.warn('[garage] boot failed',e);menuScreen('garage');renderPrompt();});
+}
 function show(screen) {
+  if(screen==='menu' && directEntry && window.__game?.track?.local) {
+    directEntry=false;
+    openGarage();
+  }
   body.dataset.screen = screen;
   if(screen==='menu')view3d?.suspend?.();
   $('screen-menu').hidden = screen !== 'menu';
@@ -526,7 +517,7 @@ async function loadAssets() {
   sheetImg = null; carImg = null;
   // Track art + road mask for the SELECTED track only — the rest fetch when
   // chosen (selectTrack) or at drive time (game.ensureArt, deduped).
-  for (const url of trackArtUrls(driveTrackId)) loadArt(url);
+  if(!directEntry)for (const url of trackArtUrls(driveTrackId)) loadArt(url);
   $('loadMsg').textContent = '';
 }
 
@@ -649,7 +640,7 @@ function renderPrompt() {
   const setAct = (t) => { try { if ($('gActBtn')) $('gActBtn').textContent = t; if ($('actBtn')) $('actBtn').textContent = t; } catch {} };
   const def = CARS.find(c => c.id === settings.car);
   const nm = def ? def.name.toUpperCase() : 'RACE CAR';
-  const coarse = (window.matchMedia && matchMedia('(pointer:coarse)').matches) || Math.min(screen.width, screen.height) < 500;
+  const coarse = isMobileDevice();
   const gmode = garage ? garage.mode() : 'cars';
   const aim = garage ? garage.getAim() : null;
   const xh = $('xhair');
@@ -694,7 +685,7 @@ function selectTrack(i) {
   if (driveMode === 'mission') renderMissions();
   // Prefetch the newly selected track's map art + mask (deduped, background
   // pop-in like boot). Mesh warming below stays idle-gated (GLB parse hitch).
-  try { for (const url of trackArtUrls(driveTrackId)) loadArt(url); } catch {}
+  try { if(!directEntry)for (const url of trackArtUrls(driveTrackId)) loadArt(url); } catch {}
   // Warm the newly selected track mesh in the background (free if cached).
   // Skipped while a drive is starting: menu preloads share the mesh loader
   // and must not supersede the drive's own track install. IDLE-GATED: a
@@ -722,10 +713,8 @@ function selectCar(i) {
   try { audio && audio.ensure(); } catch {}
   try { audio && audio.setCar(def.id); } catch {}
   if (net) net.setCar(def.id);
-  // warm the newly selected car model in the background (free if cached).
-  // Skipped while a drive is starting: menu preloads must not supersede
-  // the drive's own car install.
-  if (view3d && !driveBusy) { try { view3d.setCarModel(def.id); } catch {} }
+  // The warehouse and the driving scene share the prepared asset. Only
+  // build the full driving rig when the player actually starts a run.
 }
 function selectCarById(id) {
   const i = CARS.findIndex(c => c.id === id);
@@ -852,8 +841,17 @@ function bindGame() {
      if (total < prevTotal) { prevTotal = total; prevPopK = Math.floor(total / 1000); prevMilestone = 0; prevBanked = s.banked; lastFeedKey = ''; }
      $('scoreEl').textContent = fmt(total);
     const live=Math.floor(s.combo*s.multiplier);
-    const speed=Math.round(Math.abs(car.speed)*27),angle=Math.round(Math.abs(car.driftAngle));
+    const speed=Math.round(s.speed*27),angle=Math.round(Math.abs(car.driftAngle));
     $('driftReadout').textContent=speed+' km/h  ·  '+angle+'°';
+    const steer=car.steer||0;
+    const degrees=Math.round(Math.abs(steer));
+    $('steerAngle').textContent=(degrees ? (steer<0?'L ':'R ') : '')+degrees+'°';
+    $('steerScale').style.setProperty('--rack', (50+50*steer/game.params.steeringTravel)+'%');
+    const rpm=car.rpm || 0;
+    $('gearReadout').textContent=car.isReversing?'R':String(car.gear||1);
+    $('rpmReadout').textContent=Math.round(rpm/10)*10+' RPM';
+    $('pedalReadout').textContent=car._clutchOpen?'CL':car.isHandbraking?'HB':car.absActive?'ABS':'';
+    $('revScale').style.setProperty('--rev',Math.min(100,rpm*100/REDLINE_RPM)+'%');
     const banking=live&&!game.score.isDrifting;
     const delay=(game.score.comboTimer/60).toFixed(1);
     $('bankReadout').textContent=!live?'+'+fmt(game.runCredits)+' CR':
@@ -1019,8 +1017,7 @@ async function drive(id, mode, explicitTrack = null, round = null) {
   if (audio) { audio.ensure(); audio.setCar(settings.car); audio.setRunning(true); }
   applyTune();
   // Rapier chassis must exist before the first stepCar (game.start).
-  // Failure falls back to the legacy model inside physics.js — never fatal.
-  try { await ensureRapier(); } catch {}
+  if(!await ensureRapier())throw Error('Vehicle physics could not start. Reload the game with WebAssembly enabled.');
   game.setTrack(t);
   // In-game music: the 11 dry track clips rotate on track (garage songs are
   // the menu mix). playRace was never called, so races kept playing garage
@@ -1126,18 +1123,18 @@ async function drive(id, mode, explicitTrack = null, round = null) {
     }
     v.resume?.();
     v.setQuality(settings.quality);
-    v.setTimeOfDay(settings.timeOfDay || (settings.night ? 'night' : 'day')); // before setTrack: first frame already lit
+    v.setTimeOfDay(currentTimeOfDay()); // before setTrack: first frame already lit
     try { v.setLights(settings.light || {}); } catch {} // owner lighting prefs
     await v.setTrack(t, game.mapCv); // before setCarModel: stores carScale for the build
     if (t.local && !v.hasLoadedTrack(t)) throw Error('Selected map was not installed: '+t.name);
     document.body.dataset.loadedTrack = t.id;
     console.info('[Sideways track ready]', t.id, t.name, t.mapId || '', t.mesh?.url);
-    try { v.setWeather(settings.weather || 'clear'); } catch {}
+    try { v.setWeather(currentWeather() || 'clear'); } catch {}
     try { v.setSidewaysBoards && v.setSidewaysBoards(store.loadBoard()); } catch {} // owner leaderboard room: live local legends
     await v.setCarModel(settings.car);
     try { v.setRide(settings.ride || 0); } catch {}
     try { v.setMods(settings.mods); } catch {}
-    v.setTimeOfDay(settings.timeOfDay || (settings.night ? 'night' : 'day')); // re-assert after rebuildStadium
+    v.setTimeOfDay(currentTimeOfDay()); // re-assert after rebuildStadium
     // Suspension terrain: feed the mesh heightfield into the Rapier chassis
     // so hills/crests load the springs (flat-plane fallback when unavailable).
     try {
@@ -1150,7 +1147,7 @@ async function drive(id, mode, explicitTrack = null, round = null) {
         // surface normal for the spec tire model. Null = legacy flat path.
         if (typeof v.debug.sampleGround === 'function') {
           setGroundSamplerEx((x, y) => {
-            try { return v.debug.sampleGround(x, y); } catch { return null; }
+            try { return v.debug.sampleGround(x, y, gm); } catch { return null; }
           });
         } else setGroundSamplerEx(null);
         // Use the authored map scale where supplied so ground heights and
@@ -1256,8 +1253,9 @@ async function boot() {
     governor.setAuto(settings.qualityMode === 'auto');
   } catch {}
   if (!settings.tune || typeof settings.tune !== 'object') settings.tune = {};
+  delete settings.tune.speedSteering;
   if (!settings.light || typeof settings.light !== 'object') settings.light = {};
-  if (!CARS.some(c => c.id === settings.car)) settings.car = 'cheby';
+  if (!CARS.some(c => c.id === settings.car)) settings.car = 'ae86';
   carIdx = Math.max(0, CARS.findIndex(c => c.id === settings.car));
   // Legacy Levin toggles are separate from purchased modular parts.
   if (!settings.mods || typeof settings.mods !== 'object') settings.mods = {};
@@ -1266,7 +1264,7 @@ async function boot() {
     settings.mods[id] = true;
     settings.owned[id] = true;
   }
-  driveTrackId = store.getLast();
+  driveTrackId = japaneseDrive ? 'japanese' : store.getLast();
   if (driveTrackId === 'mtdrift') driveTrackId = 'japanese';
   if (!DEFAULT_IDS.includes(driveTrackId)) driveTrackId = 'sideways';
   try { await loadAssets(); } catch (e) {
@@ -1313,7 +1311,7 @@ async function boot() {
   syncModeBtns();
   renderPrompt();
   menuScreen('garage');
-  ensureGarage().then(() => { if(!driveBusy&&body.dataset.screen==='menu'){menuScreen('garage'); renderPrompt();} }).catch((e) => { try { console.warn('[garage] boot failed', e); } catch {} try { menuScreen('garage'); renderPrompt(); } catch {} });
+  if(!directEntry)openGarage();
   if (audio) audio.setCar(settings.car);
   // Warm the physics solver only; create the drive renderer when the player races.
   try {
@@ -1373,6 +1371,15 @@ async function boot() {
     if (audio) audio.setRunning(!p);
     $('pauseBtn').textContent = p ? '▶ Resume' : '⏸ Pause';
     $('pausePanel').hidden = !p;
+    if(p){
+      const stats=game.frameStats();
+      const panel=$('driveStats');
+      panel.hidden=!stats;
+      if(stats){
+        panel.textContent=stats.fps.toFixed(1)+' FPS  ·  '+Math.round(stats.p95)+' ms P95'+
+          '\nSimulation '+Math.min(100,Math.round(stats.simRate*100))+'%  ·  '+stats.count+' frames';
+      }
+    }
     try { syncMusicLabel(); } catch {}
     // Freeroam has no timer/game-over, so the pause menu owns its Save.
     try { $('saveRoamBtn').hidden = !(p && game && (!game.track?.local || game.track?.builtIn) && game.mode === 'freeroam'); } catch {}
@@ -1609,17 +1616,35 @@ async function boot() {
   window.__setZoom = setZoom;
   window.__drive = drive; // console debug handle (drive('japanese','freeroam'))
   // Runtime governor (hardware.js): fed every HUD tick. Auto mode steps down
-  // fast on sustained <26fps and back up slowly on sustained >55fps (never
+  // fast on sustained <42fps and back up slowly on sustained >55fps (never
   // above the detected ceiling); manual pins only ever step down.
+  let slowFrames=0,fastFrames=0,scaleIndex=0,adaptedView;
+  const scales=[1,.84,.70];
   window.__maybeAutoQuality = (fps) => {
-    if (!game || !game.running || game.paused || settings.qualityMode === 'manual') return;
-    try { governor.notify(fps); } catch {}
+    if (!game || !game.running || game.paused || !view3d) return;
+    const auto=settings.qualityMode!=='manual';
+    if (auto) governor.notify(fps);
+    const adaptive=auto && settings.quality==='low';
+    if (!adaptive || adaptedView!==view3d) {
+      slowFrames=fastFrames=scaleIndex=0;
+      adaptedView=view3d;
+      view3d.setRenderScale(1);
+      return;
+    }
+    slowFrames=fps<33 ? slowFrames+1 : 0;
+    fastFrames=fps>54 ? fastFrames+1 : 0;
+    const next=slowFrames>=12 ? Math.min(2,scaleIndex+1) :
+      fastFrames>=75 ? Math.max(0,scaleIndex-1) : scaleIndex;
+    if (next!==scaleIndex) {
+      slowFrames=fastFrames=0;
+      scaleIndex=next;
+      view3d.setRenderScale(scales[next]);
+    }
   };
   // Showroom touch UI: big ACT button + bottom prompt on coarse pointers
   // (no walk pads — the showroom is click/drag, not WASD).
   const syncGarageTouch = () => {
-    const hasTouch = (navigator.maxTouchPoints > 0) || ('ontouchstart' in window);
-    const coarse = hasTouch && ((window.matchMedia && matchMedia('(pointer:coarse)').matches) || Math.min(screen.width, screen.height) < 500);
+    const coarse = isMobileDevice();
     document.body.classList.toggle('touch-garage', !!(coarse && document.body.dataset.screen === 'menu'));
   };
   window.__syncGarageTouch = syncGarageTouch;
@@ -1628,8 +1653,7 @@ async function boot() {
   // PCs (even touchscreen laptops with a fine pointer) use keyboard — the
   // dials just eat screen space there. Same detect as the garage pads.
   const syncDriveTouch = () => {
-    const hasTouch = (navigator.maxTouchPoints > 0) || ('ontouchstart' in window);
-    const coarse = hasTouch && ((window.matchMedia && matchMedia('(pointer:coarse)').matches) || Math.min(screen.width, screen.height) < 500);
+    const coarse = isMobileDevice();
     document.body.classList.toggle('touch-drive', !!coarse);
   };
   window.__syncDriveTouch = syncDriveTouch;
@@ -1717,8 +1741,9 @@ async function boot() {
     const b = e.target && e.target.closest ? e.target.closest('button') : null;
     if (b) b.blur();
   });
+  window.addEventListener('blur',()=>{game?.clearControls();});
   // keyboard driving
-  const keymap = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+  const keymap = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', KeyX:'clutch' };
   window.addEventListener('keydown', e => {
     if (body.dataset.screen !== 'game' || !game || !game.running || game.finished || driveBusy) return;
     // Typing in chat / save-name must never drive the car (same menu rule as
@@ -1729,6 +1754,7 @@ async function boot() {
       if (e.code === 'Escape') { try { t.blur(); } catch {} }
       return;
     }
+    if (e.code === 'KeyV') { game.input.lookBack=true; return; }
     if (e.code === 'KeyF') { toggleFreeFly(); e.preventDefault(); return; }
     if (e.code === 'KeyB') { pinCamera(); e.preventDefault(); return; }
     if (/^Digit[1-9]$/.test(e.code)) {
@@ -1741,9 +1767,9 @@ async function boot() {
       if (view3d.flyMove(e.code, true)) e.preventDefault();
       return;
     }
-    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') { game.input.eBrake = true; e.preventDefault(); audio.ensure(); }
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') { game.setControl('eBrake',true,e.timeStamp); e.preventDefault(); audio.ensure(); }
     const k = keymap[e.code];
-    if (k) { game.input[k] = true; e.preventDefault(); audio.ensure(); }
+    if (k) { game.setControl(k,true,e.timeStamp); e.preventDefault(); audio.ensure(); }
     if (e.code === 'KeyR') game.resetCar(true);
     if (e.code === 'KeyC') { cycleCameraView(); e.preventDefault(); }
     if (e.code === 'KeyP' || e.code === 'Escape') {
@@ -1752,14 +1778,15 @@ async function boot() {
   });
   window.addEventListener('keyup', e => {
     if (!game) return;
+    if (e.code === 'KeyV') game.input.lookBack=false;
     if (view3d && view3d.flyMove) view3d.flyMove(e.code, false);
-    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') game.input.eBrake = false;
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') game.setControl('eBrake',false,e.timeStamp);
     const k = keymap[e.code];
-    if (k) game.input[k] = false;
+    if (k) game.setControl(k,false,e.timeStamp);
   });
   // touch controls — owner's layout: L/R bottom-left, brake + stacked E/gas
   // bottom-right, with slide-between-buttons multitouch (one stream per cluster)
-  const setCmd = (cmd, on) => {
+  const setCmd = (cmd, on, time) => {
     if (!game || !cmd) return;
     const fly = view3d && view3d.flyState && view3d.flyState().active;
     if (fly) {
@@ -1767,11 +1794,7 @@ async function boot() {
       if (code) view3d.flyMove(code, on);
       return;
     }
-    if (cmd === 'up') game.input.up = on;
-    else if (cmd === 'down') game.input.down = on;
-    else if (cmd === 'left') game.input.left = on;
-    else if (cmd === 'right') game.input.right = on;
-    else if (cmd === 'eBrake') game.input.eBrake = on;
+    game.setControl(cmd,on,time);
   };
   document.querySelectorAll('#touch .tcluster').forEach(cluster => {
     let active = new Set();
@@ -1783,8 +1806,8 @@ async function boot() {
         const btn = el ? el.closest('[data-cmd]') : null;
         if (btn && cluster.contains(btn)) cmds.add(btn.dataset.cmd);
       }
-      active.forEach(c => { if (!cmds.has(c)) { setCmd(c, false); document.querySelector(`[data-cmd="${c}"]`)?.classList.remove('held'); } });
-      cmds.forEach(c => { if (!active.has(c)) { setCmd(c, true); document.querySelector(`[data-cmd="${c}"]`)?.classList.add('held'); } });
+      active.forEach(c => { if (!cmds.has(c)) { setCmd(c, false,e.timeStamp); document.querySelector(`[data-cmd="${c}"]`)?.classList.remove('held'); } });
+      cmds.forEach(c => { if (!active.has(c)) { setCmd(c, true,e.timeStamp); document.querySelector(`[data-cmd="${c}"]`)?.classList.add('held'); } });
       active = cmds;
     };
     cluster.addEventListener('touchstart', e => { e.preventDefault(); audio.ensure(); readTouches(e); }, { passive: false });
@@ -1817,7 +1840,8 @@ async function boot() {
     try { await drive(track.id,'freeroam',track); }
     catch(err){localTrack=previous;URL.revokeObjectURL(track.mesh.url);driveTrackId=previous?.id||DEFAULT_IDS[trackIdx]||'sideways';throw err;}
     if(previous && previous!==track)URL.revokeObjectURL(previous.mesh.url);
-  });
+  },()=>{if(directEntry){directEntry=false;openGarage();}});
+  if(japaneseDrive)await drive('japanese','freeroam');
 }
 
 if (document.readyState !== 'loading') boot();

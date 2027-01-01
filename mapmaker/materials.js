@@ -45,7 +45,27 @@ export async function finishMaterial(s, key, channel = 0, detail = false) {
   s.check();
   return mat;
 }
+const groundFinishes = new Map([
+  ["ground95_grass", "4585"],
+  ["ground95_gravel", "gravel_ground_01"],
+  ["ground95_dirt", "GroundDirtRocky020"],
+  ["ground95_asphalt", "worn_asphalt"],
+  ["ground95_concrete", "7656"],
+]);
+
+// Use the same phase across chunk edges. Bake the scale into UV0 so
+// GLB consumers need no texture-transform extension to reproduce it.
+export function tileSurface(g, metres) {
+  const pos = g.attributes.position, uv = new Float32Array(pos.count * 2);
+  for (let j = 0; j < pos.count; j++) {
+    uv[2*j] = pos.getX(j) / metres;
+    uv[2*j+1] = pos.getZ(j) / metres;
+  }
+  g.setAttribute("uv", new T.BufferAttribute(uv, 2));
+  g.deleteAttribute("tangent");
+}
 function choose(name, kind) {
+  if (groundFinishes.has(name)) return groundFinishes.get(name);
   if (name === "roof_membrane") return "7656";
   if (name === "roof_gravel") return "GroundDirtRocky020";
   if (name === "race_concrete") return "7656";
@@ -190,7 +210,22 @@ export async function dress(p, s) {
       m.material.map
     )
       m.material.map.userData.mimeType = "image/jpeg";
-    if (s.compact || kind === "BACKDROP") continue;
+    if (s.compact) continue;
+    if (kind === "BACKDROP") {
+      // Distant tiles can share a source name with close-up terrain.
+      // Give their lightweight variants separate identities in the GLB.
+      if (groundFinishes.has(name) || name === "grass" || name === "verge") {
+        const distant = s.distantMaterials ??= new Map();
+        if (!distant.has(m.material)) {
+          const mat = m.material.clone();
+          mat.name = "backdrop_" + name;
+          distant.set(m.material, mat);
+        }
+        m.material = distant.get(m.material);
+        m.userData.surface = m.material.name;
+      }
+      continue;
+    }
     if(m.userData.alley){
       const pos=m.geometry.attributes.position,uv=new Float32Array(pos.count*2);
       for(let j=0;j<pos.count;j++){uv[2*j]=pos.getX(j)/3.5;uv[2*j+1]=pos.getZ(j)/3.5;}
@@ -218,19 +253,24 @@ export async function dress(p, s) {
       usage.aerialGround = (usage.aerialGround || 0) + 1;
       continue;
     }
-    const ground = name === "verge" || name === "grass";
+    const ground = groundFinishes.has(name) || name === "verge" || name === "grass";
     if (ground && !s.detail) continue;
     const key = choose(name, kind);
     if (!key) continue;
-    if (ground && name !== "verge") {
-      const pos = m.geometry.attributes.position,
-        uv = new Float32Array(pos.count * 2);
-      for (let j = 0; j < pos.count; j++) {
-        uv[j * 2] = pos.getX(j) / s.metres;
-        uv[j * 2 + 1] = pos.getZ(j) / s.metres;
-      }
-      m.geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
+    if (ground) {
+      tileSurface(m.geometry, s.metres);
       m.geometry.deleteAttribute("uv1");
+      const groundMats = s.groundMaterials ??= new Map();
+      if (!groundMats.has(name)) {
+        const mat = (await finishMaterial(s, key)).clone();
+        mat.name = name;
+        mat.normalScale.setScalar(.52);
+        groundMats.set(name, mat);
+      }
+      m.material = groundMats.get(name);
+      m.userData.surface = name;
+      m.userData.finish = key;
+      continue;
     }
     if (
       !ground &&

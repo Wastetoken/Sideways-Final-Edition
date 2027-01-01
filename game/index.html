@@ -486,6 +486,12 @@ input[type=range]{ accent-color:var(--accent); }
       <div id="scoreEl">0</div>
       <div id="driftReadout"></div>
       <div id="bankReadout"></div>
+      <div id="tach" aria-label="Gear and engine speed">
+        <strong id="gearReadout">1</strong>
+        <div><span id="pedalReadout"></span><span id="rpmReadout">1100 RPM</span>
+        <div id="revScale"><i></i></div></div>
+        <div id="steerRack" title="Inner front wheel angle"><span>STEER</span><i id="steerScale"></i><span id="steerAngle">0°</span></div>
+      </div>
     </div>
   </div>
   <div id="hudPops" aria-hidden="true"></div>
@@ -506,6 +512,7 @@ input[type=range]{ accent-color:var(--accent); }
    <label class="dim">game <input id="sfxVolRange" type="range" min="0" max="100" step="1" value="6"><span id="sfxVolVal">6%</span></label>
    <button id="tuneBtn" class="btn small">CAR TUNE</button>
     <button id="lightBtn" class="btn small">LIGHTS</button>
+    <output id="driveStats" hidden title="Measured on this device. P95 is the slowest frame time among the fastest 95% of recent frames. Simulation shows time advanced relative to real time." style="font:11px/1.7 var(--mono);white-space:pre-line;color:#cbd6e0"></output>
     <label class="dim">quality</label>
     <div class="row" style="gap:6px">
       <button id="gfxAuto" class="btn small">Auto</button>
@@ -518,7 +525,7 @@ input[type=range]{ accent-color:var(--accent); }
       <button id="weatherBtn" class="btn small" title="Cycle road weather and handling">WEATHER · CLEAR</button>
     </div>
     <label class="dim">zoom <input id="zoomRange" type="range" min="0.3" max="1" step="0.01" value="0.55"><span id="zoomVal">55%</span></label>
-    <label class="dim">ride <input id="rideRange" type="range" min="-5" max="2" step="0.1" value="0"><span id="rideVal">0.0</span></label>
+    <label class="dim">Body height (cm) <input id="rideRange" type="range" min="-5" max="2" step="0.1" value="0"><span id="rideVal">0.0</span></label>
   </div>
     <div id="touch">
       <div class="tcluster tleft">
@@ -526,7 +533,10 @@ input[type=range]{ accent-color:var(--accent); }
         <button id="touchR" class="tbtn" data-cmd="right">→</button>
       </div>
       <div class="tcluster tright">
-        <button id="touchBrake" class="tbtn" data-cmd="down">↓</button>
+        <div class="tstack">
+          <button class="tbtn small" data-cmd="clutch" aria-label="Clutch">X</button>
+          <button id="touchBrake" class="tbtn" data-cmd="down">↓</button>
+        </div>
         <div class="tstack">
           <button id="touchE" class="tbtn small" data-cmd="eBrake">E</button>
           <button id="touchGas" class="tbtn" data-cmd="up">↑</button>
@@ -557,14 +567,15 @@ input[type=range]{ accent-color:var(--accent); }
 </div>
 
 <div id="tuneModal" class="modal" hidden><div class="card">
-  <h2>Car tune</h2>
-  <h3 style="color:var(--acc);font-size:13px;margin:14px 0 4px">PERFORMANCE</h3>
-  <div id="tunePerf"></div>
-  <h3 style="color:var(--acc);font-size:13px;margin:14px 0 4px">HANDLING</h3>
-  <div id="tuneHand"></div>
-  <div class="row" style="margin-top:14px">
-    <button id="tuneReset" class="btn">Reset stock tune</button>
-    <button id="tuneClose" class="btn primary">Done</button>
+  <div class="tuneHeader">
+    <h2>Car tune</h2>
+    <button id="tuneReset" class="btn small">Reset adjustments</button>
+    <button id="tuneClose" class="btn small primary">Done</button>
+  </div>
+  <p>Changes save automatically and apply to all cars.</p>
+  <div class="tuneColumns">
+    <section><h3>Steering &amp; tires</h3><div id="tuneHand"></div></section>
+    <section><h3>Power &amp; brakes</h3><div id="tunePerf"></div></section>
   </div>
 </div></div>
 
@@ -590,9 +601,9 @@ input[type=range]{ accent-color:var(--accent); }
 
  <div id="howModal" class="modal" hidden><div class="card">
   <h2>How to play</h2>
-  <p>Use WASD or the arrow keys to drive. Tap Space to kick the rear out, then countersteer to hold the slide. Esc pauses. R respawns the car and drops the active combo.</p>
+  <p>Use WASD or the arrow keys to drive. Turn into the bend, then add throttle to build angle. Lift to coast through a slide. Blip the throttle to carry speed or countersteer to bring the car back in line. Space is the optional handbrake for extending an entry or transition. C cycles cameras. Hold V to look back in Chase or Hood. Esc pauses. R respawns the car and drops the active combo.</p>
   <p>Drift above 15° at 45 km/h or faster. Straighten for 2 seconds and finish the bank on the road. Each 80 points banked earns 1 credit. Hard impacts wipe your active combo.</p>
-  <p>Pull improves acceleration, turn speeds up steering, and stability helps catch a slide. Paint and camber change appearance only.</p>
+  <p>For a clutch kick, hold the throttle through a bend, briefly press X or the left bumper, then release it. Catch the rear with opposite lock. Adjust differential lock, ABS and front brake bias in Car Tune.</p>
   <p>Earn bronze in each round to advance. Silver and gold each add half the round prize on your first win. Finish all five rounds to unlock Champion gold.</p>
   <table class="score">
     <tr><td>Base</td><td>angle × speed × 0.1 / frame</td></tr>

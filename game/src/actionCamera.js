@@ -3,8 +3,7 @@
 export const ActionCameraShader = {
   uniforms: {
     tDiffuse: { value: null },
-    tSceneDepth: { value: null }, uInvVP: { value: null }, uPrevVP: { value: null },
-    uLensFlow: { value: null }, uShutterWeight: { value: 1 },
+    uLensFlow: { value: null },
     uStrength: { value: 1 },
     uAspect: { value: 1 },
     uTime: { value: 0 },
@@ -16,9 +15,7 @@ export const ActionCameraShader = {
   `,
   fragmentShader: `
     #include <packing>
-    uniform sampler2D tDiffuse, tSceneDepth;
-    uniform mat4 uInvVP, uPrevVP;
-    uniform float uShutterWeight;
+    uniform sampler2D tDiffuse;
     uniform vec2 uLensFlow;
     uniform float uStrength;
     uniform float uAspect;
@@ -93,17 +90,6 @@ export const ActionCameraShader = {
       col.g = texture2D(tDiffuse, barrelUv).g;
       col.b = texture2D(tDiffuse, barrelUv - caDir * ca).b;
 
-      float depth = min(texture2D(tSceneDepth, barrelUv).r,0.9995);
-      vec4 world = uInvVP * vec4(barrelUv*2.0-1.0,depth*2.0-1.0,1.0);
-      vec4 prev = uPrevVP * world;
-      if (prev.w > 0.00001) {
-        vec2 velocity = clamp((barrelUv - prev.xy/prev.w*.5-.5)*uShutterWeight,vec2(-.04),vec2(.04));
-        if (dot(velocity,velocity) > 1e-7) {
-          vec3 sum = col;
-          for(int i=0;i<4;i++) sum += texture2D(tDiffuse,barrelUv+velocity*((float(i)+.5)/4.0-.5)).rgb;
-          col = sum/5.0;
-        }
-      }
       // Out-of-focus beads gather a disc of scene radiance behind the glass.
       vec2 radius = vec2(1.0/uAspect,1.0)*(.001 + .019*sqrt(water.z) + .006*water.w);
       vec3 soft = col;

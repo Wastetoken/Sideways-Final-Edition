@@ -224,3 +224,76 @@ body:has(#onlinePill:not(.on)) :is(#chatFab,#onlinePill){display:none}
  #mGarage #gTop button{font-size:2.3vw}
  #warehouseHUD .wh-sub{font-size:clamp(8px,2vw,11px)}
 }
+
+/* Keep the collection clear of the car and race controls. */
+#warehouseHUD .wh-bottom{width:min(52vw,820px)}
+#warehouseHUD .wh-cars{display:flex;overflow-x:auto;flex-wrap:nowrap;scroll-snap-type:x proximity}
+#warehouseHUD .wh-cars button{flex:0 0 max(95px,19%);scroll-snap-align:start;transform:none}
+#warehouseHUD .wh-cars button:disabled:hover{color:#111;cursor:default}
+@media (orientation:portrait){#warehouseHUD .wh-bottom{width:90vw}}
+
+/* Shared scales keep the stock and turbo builds directly comparable. */
+#warehouseHUD .wh-stats{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 17px;
+ margin:1.2vh 0 0 auto;width:min(46vw,680px);padding:10px 14px;
+ background:linear-gradient(110deg,#101217de,#090c11ea);
+ border-left:3px solid var(--fire);
+ text-align:left;text-transform:uppercase;letter-spacing:.06em;
+ font:italic 800 clamp(10px,.79vw,14px)/1.1 system-ui,sans-serif;
+}
+.wh-stats div{display:grid;align-items:center;grid-template-columns:1fr auto auto;gap:3px;font-variant-numeric:tabular-nums}
+.wh-stats b{color:#58f49c}
+.wh-stats i{
+ grid-column:1/-1;height:7px;transform:skewX(-15deg);
+ background:linear-gradient(to right,#ff672f 0 var(--base),#58f49c var(--base) var(--rating),#ffffff30 var(--rating) 100%);
+}
+#warehouseHUD .wh-eyebrow{letter-spacing:.06em}
+@media(max-height:720px){#warehouseHUD .wh-stats{padding-block:4px;gap:4px 12px}.wh-stats i{height:5px}}
+#mGarage.shopping .wh-stats{margin-left:0}
+@media(max-width:1100px){
+ #warehouseHUD .wh-stats{width:51vw;gap:6px 12px;padding:8px 9px}
+}
+@media(max-height:560px){
+ #warehouseHUD .wh-stats{margin-top:4px;width:55vw;gap:4px 9px;padding:5px 7px;font-size:9px}
+ #warehouseHUD h1{font-size:22px}
+}
+@media(max-width:719px) and (orientation:portrait){
+ #warehouseHUD .wh-stats{grid-template-columns:repeat(2,minmax(0,1fr));width:92vw;margin-top:5px;padding:7px 9px;gap:5px 14px;font-size:10px}
+ #mGarage.shopping .wh-stats{display:none}
+}
+@media(prefers-reduced-motion:reduce){.wh-stats i:before{transition:none}}
+
+@media(max-width:850px) and (orientation:landscape){#warehouseHUD .wh-stats{width:min(59vw,460px);font-size:clamp(8px,1.14vw,10px);gap:4px 7px;letter-spacing:0}}
+
+#warehouseHUD .wh-browse{display:grid;grid-template-columns:clamp(28px,2.6vw,42px) minmax(0,1fr) clamp(28px,2.6vw,42px);gap:6px;align-items:stretch}
+#warehouseHUD .wh-browse [data-step]{margin:0 0 5px;padding:0;background:#0c1016e6;color:#fff;font:26px/1 system-ui;border:1px solid #ffffff26}
+#warehouseHUD .wh-browse [data-step]:hover{background:var(--fire)}
+
+#tuneModal .card{max-width:930px;padding:0 20px 12px;--accent:var(--fire)}
+#tuneModal .tuneHeader{position:sticky;top:0;background:#10141b;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:14px 0;z-index:1}
+#tuneModal h2{margin:0 auto 0 0}
+#tuneModal p{font-size:13px;color:#bcc7d4;margin:0 0 6px}
+#tuneModal .tuneColumns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px}
+#tuneModal .tuneRow{background:#191f28;border:1px solid #2a3441;margin:6px 0;gap:1px 6px}
+#tuneModal .tuneRow label{color:#eef2f7;font-size:13px}
+#tuneModal .tuneRow output{color:#ff895e;font-weight:700}
+#tuneModal .tuneDirs{color:#bcc7d4}
+#tuneModal .tuneHint{color:#a9b6c6;line-height:1.28;font-size:12px;margin-top:4px}
+@media(max-width:570px){#tuneModal .tuneHeader h2{display:none}#tuneModal .btn.small{min-height:32px;font-size:10px;padding:4px 7px}}
+#tach{display:grid;grid-template-columns:26px 1fr;gap:8px;align-items:center;margin-top:7px;padding-top:7px;border-top:1px solid #ffffff35;min-width:133px;font:700 11px var(--mono);font-variant-numeric:tabular-nums;color:#f1f3f4}
+#gearReadout{font:italic 19px/25px var(--display);color:#10141b;background:#f2f3f4;text-align:center;padding-right:2px}
+#pedalReadout{float:left;color:#ffa76a}
+#revScale{margin-top:5px;height:6px;background:#444b52;mask:repeating-linear-gradient(90deg,#000 0 calc(6.6667% - 1px),transparent calc(6.6667% - 1px) 6.6667%)}
+#revScale i{display:block;height:100%;background:linear-gradient(90deg,#e7eced 0 73.33%,#ffba4d 73.33% 86.67%,#ff4e28 86.67%);clip-path:inset(0 calc(100% - var(--rev,15%)) 0 0)}
+@media(max-width:700px),(max-height:500px){
+ #tach{min-width:0;grid-template-columns:16px 1fr;gap:4px;margin-top:3px;padding-top:3px;font-size:8px}
+ #gearReadout{font-size:13px;line-height:16px}
+ #pedalReadout{display:none}
+ #revScale{margin-top:2px;height:4px}
+}
+#steerRack{grid-column:1/-1;display:flex;align-items:center;gap:7px;font-size:10px;color:#c7ced6}
+#steerScale{flex:1;position:relative;height:3px;background:linear-gradient(to right,#555e68 49%,#fff 49% 51%,#555e68 51%)}
+#steerScale::before{content:"";position:absolute;inset:0 min(50%,100% - var(--rack,50%)) 0 min(50%,var(--rack,50%));background:#ff643c}
+#steerScale::after{content:"";position:absolute;top:-2px;height:7px;width:3px;left:var(--rack,50%);transform:translateX(-50%);background:#fff}
+#steerAngle{min-width:5ch;text-align:right;color:white}
+@media(max-width:700px),(max-height:500px){#steerRack{font-size:8px;gap:4px}#steerRack span:first-child{display:none}}

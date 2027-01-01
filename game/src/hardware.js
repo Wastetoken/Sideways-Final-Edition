@@ -17,7 +17,7 @@
 //      desktop, dpr-3 emulation) melts even strong GPUs, so cssW*cssH*pr^2 is
 //      held to ~3.2MP regardless of tier.
 //   6. createGovernor() — rolling-FPS runtime governor: steps down fast on
-//      sustained <26fps (fast-trip <18fps), steps up slowly on sustained
+//      sustained <42fps (fast-trip <25fps), steps up slowly on sustained
 //      >55fps in auto mode only, never above the detected ceiling.
 //   7. ensureViewportFit() — injects viewport-fit=cover so safe-area insets are
 //      non-zero on notched phones (HUD/pedals otherwise slide under notch +
@@ -250,15 +250,15 @@ export function qualityCaps(q, isMobilePhone) {
 const LEVELS = ['low', 'med', 'high'];
 
 // Rolling-FPS governor. notify(fps) every frame (or every HUD tick); calls
-// onStep(dir, next) when a change is earned. Time-based ~2s windows so the
+// onStep(dir, next) when a change is earned. Time-based 1.6s windows so the
 // reaction time is the same whether notify runs per-frame or per HUD tick,
-// on 60Hz or 120Hz+ displays. Down is fast (1 bad window, fast-trip <18fps),
+// on 60Hz or 120Hz+ displays. Down is fast (1 bad window, fast-trip <25fps),
 // up is slow (5 good windows + long cooldown, auto only).
 export function createGovernor({ initial = 'high', ceiling = 'high', auto = true, onStep } = {}) {
   let cur = initial, ceil = ceiling, isAuto = !!auto;
   let acc = 0, n = 0, goodWindows = 0, lastChange = 0;
   let windowStart = 0;
-  const WINDOW_MS = 2000;
+  const WINDOW_MS = 1600;
   const idx = (q) => LEVELS.indexOf(q);
   return {
     get current() { return cur; },
@@ -271,23 +271,23 @@ export function createGovernor({ initial = 'high', ceiling = 'high', auto = true
       if (n === 0) windowStart = now;
       // Stale window (tab hidden / paused stops the HUD feed): drop it and
       // start fresh instead of averaging across the gap.
-      if (now - windowStart > WINDOW_MS * 3) {
+      if (now - windowStart > WINDOW_MS * 3 && fps>=25) {
         acc = 0; n = 0; windowStart = now;
       }
       acc += fps; n++;
-      if (now - windowStart < WINDOW_MS) return; // ~2s window at any feed rate
+      if (now - windowStart < WINDOW_MS) return; // 1.6s window at any feed rate
       const avg = acc / n;
       acc = 0; n = 0; windowStart = 0;
-      // fast-trip: a single brutal window (<18fps avg) steps down
+      // fast-trip: a single brutal window (<25fps avg) steps down
       // immediately so a melt never sits pegged waiting out the cooldown.
-      if (avg < 18 && idx(cur) > 0 && now - lastChange > 1500) {
+      if (avg < 25 && idx(cur) > 0 && now - lastChange > 1500) {
         lastChange = now;
         goodWindows = 0;
         cur = LEVELS[idx(cur) - 1];
         try { onStep && onStep('down', cur, Math.round(avg)); } catch {}
         return;
       }
-      if (avg < 26) {
+      if (avg < 42) {
         goodWindows = 0;
         if (idx(cur) > 0 && now - lastChange > 4000) {
           lastChange = now;

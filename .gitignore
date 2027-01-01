@@ -14,3 +14,7 @@ __pycache__/
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Optional local Map Maker elevation libraries and survey cache
+.map-deps/
+.sideways-lidar/

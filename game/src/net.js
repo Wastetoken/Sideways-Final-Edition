@@ -37,7 +37,7 @@ export function hashHue(s) {
 export function createNet(cb) {
   const net = {
     online: false, dead: 0, name: '', uuid: loadUuid(),
-    track: 'sideways', car: 'cheby',
+    track: 'sideways', car: 'ae86',
     roster: [], boards: {}, champs: {},
    ghosts: new Map(), sock: null, retry: 1000, posT: 0, boardT: 0, presT: 0,
   };
@@ -119,7 +119,7 @@ export function createNet(cb) {
       const prev = net.ghosts.get(m.n);
       const gx = +m.x, gy = +m.y, ga = m.a | 0;
       if (!isFinite(gx) || !isFinite(gy)) return;
-      const gc = /^[A-Za-z0-9_\-]{1,12}$/.test(String(m.c || '')) ? m.c : 'cheby';
+      const gc = /^[A-Za-z0-9_\-]{1,12}$/.test(String(m.c || '')) ? m.c : 'ae86';
       if (prev) {
         // smooth jumps: keep a rendered pos that eases toward the target
         // (5Hz wire updates would otherwise visibly teleport)
@@ -177,7 +177,7 @@ export function createNet(cb) {
         const list = [];
         for (const g of net.ghosts.values()) {
           if (!isFinite(g.x) || !isFinite(g.y)) continue;
-          list.push({ name: g.name, x: g.x, y: g.y, a: g.a, car: g.car || 'cheby', color: g.color });
+          list.push({ name: g.name, x: g.x, y: g.y, a: g.a, car: g.car || 'ae86', color: g.color });
           if (list.length >= 8) break;
         }
         game.netGhosts = list;
@@ -200,7 +200,7 @@ export function createNet(cb) {
     rpc('presence', { uuid: net.uuid, track: idx(), car: net.car }).catch(() => {});
   }
    function setCar(id) {
-     net.car = String(id || 'cheby').slice(0, 12);
+     net.car = String(id || 'ae86').slice(0, 12);
     if (!net.online) return;
     rpc('presence', { uuid: net.uuid, track: idx(), car: net.car }).catch(() => {});
   }

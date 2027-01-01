@@ -62,13 +62,25 @@ export async function readTrack(file){
   for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i];ctx.lineWidth=a.r+b.r;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
   ctx.restore();
  }
- const f=m.start.forward;
+ // Untimed open routes can start at the very first cross-section.
+ // Keep the rear axle on pavement without moving a timed grid or loop.
+ let grid=m.start;
+ if(m.type==='point-to-point' && m.start.s===0 && pts[0].s===0 && m.length>10){
+  const inset=Math.min(8,m.length*.32);
+  const next=pts.findIndex(p=>p.s>=inset);
+  if(next>0){
+   const a=pts[next-1],b=pts[next],t=(inset-a.s)/(b.s-a.s);
+   const mix=(v,i)=>v+(b.position[i]-v)*t;
+   grid={...a,position:a.position.map(mix),forward:b.forward};
+  }
+ }
+ const f=grid.forward;
  // S still fits the mesh, start, edge and map to the same 4096u world.
  // P calibrates all metre-based consumers together: car, physics, wheels,
  // collision probes, cameras and tyre/smoke effects. No visual-only scaling.
  const P=S*vehicleFit(m.mapId);
  return {route95:pts,loop95:m.type==='circuit',local:true,id:'mapmaker',name:m.name||'Map Maker',mapId:m.mapId,edge,paint,world:4096,physicsScale:P,carScale:P/8,items:[],zones:[],walls:[],
- start:{...map(m.start),angle:Math.atan2(f[0],-f[2])*180/Math.PI},
+ start:{...map(grid),angle:Math.atan2(f[0],-f[2])*180/Math.PI},
  visualFile:file,mesh:{url:URL.createObjectURL(file),roadMatch:'^1ROAD_[0-9]+',fit:{kind:'geo',sizeX,sizeZ,minX:lo-20,minZ:top-20,w:S*sizeX}}};
 }
 // Read the shipped visual/collision files directly over the same origin.
@@ -98,9 +110,9 @@ export async function fetchPresetFile(preset,name,progress=()=>{},fetcher=fetch)
  }
  throw Error(preset.name+' / '+name+': '+(last?.message||last)+'\n'+url.pathname+'\nKeep Start Sideways.py running and check that this map file is present.',{cause:last});
 }
-export function installMapMaker(play){
+export function installMapMaker(play,failed=()=>{}){
  const file=document.getElementById('localFile'),btn=document.getElementById('localMap');
- async function start(files, preset = null){
+ async function start(files, preset = null, demo = null){
   if(btn.disabled)return;
   btn.disabled=true;
   benchmarkButton.disabled=true;
@@ -109,6 +121,13 @@ export function installMapMaker(play){
   status.textContent=preset?'Opening '+preset.name+'…':'Opening Map Maker track · '+(files.reduce((n,f)=>n+f.size,0)/1e6).toFixed(1)+' MB';
   document.body.append(status);
   try{
+   if(demo){
+    const title=demo==='ridge'?'Ridge':'Slipstream';
+    status.textContent='Opening '+title+'…';
+    const response=await fetch(new URL('../maps/'+demo+'.zip',import.meta.url));
+    if(!response.ok)throw Error('Could not open '+title+' (HTTP '+response.status+').');
+    files=[new File([await response.blob()],demo+'.zip',{type:'application/zip'})];
+   }
    if(preset){
     // Sequential transfers reduce peak memory and identify the exact failed file.
     files=[];
@@ -119,7 +138,7 @@ export function installMapMaker(play){
    if(!track.collisionFile&&!confirm('No collision.glb found. Use estimated road boundaries only? Cancel to select both files.')){URL.revokeObjectURL(track.mesh.url);return}
    status.textContent=track.collisionFile?'Loading visual and collision meshes…':'Loading visual map…';
    await play(track);document.body.dataset.collision=track.contact?'mesh':'estimated';document.body.dataset.mapmaker='loaded'}
-  catch(e){console.error(e);alert(e.message)}
+  catch(e){failed();console.error(e);alert(e.message)}
   finally{status.remove();btn.disabled=false;benchmarkButton.disabled=false;file.value=''}
  }
  // A/B maps are separate presets, not overwrites of any shipped track.
@@ -162,9 +181,18 @@ export function installMapMaker(play){
  document.body.append(dialog);benchmarkButton.onclick=()=>dialog.showModal();
  btn.onclick=()=>file.click();file.onchange=()=>file.files.length&&start(Array.from(file.files));
  const token=new URLSearchParams(location.search).get('map');
+ const demo=new URLSearchParams(location.search).get('demo');
+ if(!token && ['slipstream','ridge'].includes(demo))start([],null,demo);
  if(token&&window.opener){
+  const timeout=setTimeout(()=>{
+   removeEventListener('message',receive);
+   history.replaceState(null,'',location.pathname);
+   failed();
+   alert('The track transfer timed out. Save the ZIP in Map Maker, then open it with Local Map.');
+  },45000);
   function receive(e){
    if(e.origin!==location.origin||e.source!==window.opener||e.data?.token!==token||!Array.isArray(e.data.files))return;
+   clearTimeout(timeout);
    removeEventListener('message',receive);
    history.replaceState(null,'',location.pathname);
    start(e.data.files);

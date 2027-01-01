@@ -38,10 +38,12 @@ class Files(SimpleHTTPRequestHandler):
         for header in ('If-Modified-Since', 'If-None-Match'):
             if header in self.headers: del self.headers[header]
         super().do_GET()
+    def valid_origin(self):
+        return self.headers.get('Origin') == 'http://127.0.0.1:' + str(self.server.server_port)
     def do_POST(self):
         path = urlsplit(self.path).path
         if (path not in ('/lidar','/outlines','/streetdata') or
-            self.headers.get('Origin') != 'http://127.0.0.1:' + str(self.server.server_port) or
+            not self.valid_origin() or
             self.headers.get('Content-Type','').split(';')[0] != 'application/json'):
             return self.send_error(403)
         try: size = int(self.headers.get('Content-Length', '0'))

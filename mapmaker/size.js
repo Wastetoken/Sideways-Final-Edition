@@ -68,10 +68,13 @@ export function estimate(route) {
   const imagery = photo
     ? 0.135 * (cells * (Math.min(cap, px) / 512) ** 2 + back)
     : 0;
+  const paving = +el("mm-paving").value;
   const road =
-    compact || +el("mm-paving").value === 1
+    compact || paving === 1
       ? 1
-      : Math.min(1, (cap / 2048) ** 2) * 9;
+      : paving >= 3
+        ? Math.min(1, (cap / 1024) ** 2) * 2.6
+        : Math.min(1, (cap / 2048) ** 2) * 9;
   const environment = compact
     ? 4
     : 6 + (el("buildings").value === "off" ? 0 : Math.min(9, km * 3));

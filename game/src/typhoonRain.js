@@ -50,10 +50,16 @@ void main(){
          + uWindTravel * (0.85 + aRnd.w * 0.3);
   p.xz += gustOffset;
   p = mod(p - uCam + uBox * 0.5, uBox) - uBox * 0.5 + uCam;
-  // Track elevations vary. Both decks wrap around the active camera. // the far deck runs from the ground up
+  // Both decks wrap around the active camera at any track elevation.
   vec3 tail = p - vel * uShutter;
   vec4 a = projectionMatrix * viewMatrix * vec4(p * units, 1.0);
   vec4 b = projectionMatrix * viewMatrix * vec4(tail * units, 1.0);
+  // Skip lighting and depth samples for drops outside the image.
+  float dist = length(p - uCam);
+  if (a.w < .05 || b.w < .05 || dist >= uFar || any(greaterThan(abs(a.xy),vec2(1.15*a.w)))) {
+    gl_Position = vec4(2.,2.,2.,1.);
+    return;
+  }
   // light: every flood that reaches the drop, strongest when the drop sits
   // between the camera and the light
   vec3 view = normalize(p - uCam + vec3(1e-6));
@@ -71,35 +77,28 @@ void main(){
     // a drop lit from the side barely registers
     lit += e * (tt_hg(cosT, 0.95) * 2.0 + tt_hg(cosT, 0.75) * 0.3 + tt_hg(cosT, 0.3) * 0.012);
   }
-  float dist = length(p - uCam);
-  // head and tail on the picture, through the lens (ta.z: how many times
-  // larger the picture is there than the scene behind it)
+  // Project the head and tail into normalized device coordinates.
   vec2 sa = a.xy / max(a.w, 1e-3), sb = b.xy / max(b.w, 1e-3);
   // the camera moved during the exposure as well: the tail is where the
   // drop was seen from where the camera was then, so a turning camera tilts
   // and lengthens the streaks (limited like the scene's own motion blur)
   vec4 was = uPrevVP * vec4(tail * units, 1.0);
   if (was.w > 0.05) sb += clamp(was.xy / was.w - sb, -0.08, 0.08);
-  vec3 ta = vec3(sa * 0.5 + 0.5, 1.), tb = vec3(sb * 0.5 + 0.5, 1.);
-  // a streak too thin to cover a pixel gets wider but fainter, so far rain
-  // turns to haze instead of flickering
-  float px = max(a.w / units, 0.1);
-  float widthPx = (0.0035 * size) / px * uOut.y * projectionMatrix[1][1] * 0.5 * ta.z;
-  // drops right in front of the lens are out of focus: wide and faint
-  // (1.0: how much of this a headset's eye shows, which is no dome)
-  float drawW = max(widthPx, 1.5) + max(0.0, 1.2 - dist) * 34.0 * ta.z * uOut.y / 1080.0 * 1.0;
-  // a drop passing a hand's breadth from the dome is a big soft smear
-  float nearLens = 1.0 - smoothstep(0.45, 1.2, dist);
-  vA = max(clamp(widthPx / drawW, 0.0, 1.0), nearLens * 0.1) * smoothstep(0.25, 0.5, dist) * (1.0 - smoothstep(uFar * 0.8, uFar, dist)) * uRain;
-  
-  // gusts drive the rain in sheets
-  float sheet = tt_noise3(p * 0.16 - uWindTravel * 0.1);
-  vA *= 0.06 + 2.6 * smoothstep(0.45, 0.8, sheet);
-  // a drop catches the light at a glint, or hardly at all
-  vC = lit * size * size * 1.6 * 2.0 * (0.25 + 1.5 * fract(aRnd.w * 91.7 + aRnd.x * 13.3));
-  // build the quad on the picture between head and tail
-  vec2 pa = ta.xy * 2.0 - 1.0, pb = tb.xy * 2.0 - 1.0;
-  vec2 d = (pa - pb) * uOut;
+  // Keep subpixel drops legible at reduced render scales. Density
+  // falls with distance and the wind still moves in distinct sheets.
+  float widthPx = .00175 * size * uOut.y * projectionMatrix[1][1] * units / a.w;
+  float drawW = max(widthPx, max(1.65, .00145*uOut.y)) + max(0., 1.1-dist)*3.;
+  float sheet = tt_noise3(p * .16 - uWindTravel * .1);
+  float glint = fract(aRnd.w * 91.7 + aRnd.x * 13.3);
+  float coverage = smoothstep(.45,1.35,dist)*(1.-smoothstep(.53*uFar,uFar,dist));
+  vA = coverage * sqrt(uRain) * (.38+.62*size) * (.65+.65*glint)
+     * (.72+.62*smoothstep(.28,.75,sheet)) * (.65+.35*min(1.,widthPx/drawW));
+  // Diffuse skylight remains visible between lamps, even at night.
+  vC = vec3(.54,.65,.78)*uAmbient + 1.6*lit/(1.+lit);
+  vec2 pa = sa, pb = sb;
+  vec2 d = (pa-pb)*uOut;
+  float trail = min(1., max(24.,.085*uOut.y)/max(1.,length(d)));
+  pb = mix(pa,pb,trail);
   vec2 dir = dot(d, d) > 1e-6 ? normalize(d) : vec2(0.0, 1.0);
   vec2 nrm = vec2(dir.y, -dir.x); // keeps the quad front-facing
   float side = position.x; // -0.5..0.5
@@ -107,25 +106,21 @@ void main(){
   vec2 pos = mix(pb, pa, along) + nrm * side * drawW / uOut * 2.0;
   vU = side * 2.0;
   vL = along;
-  float vZ = mix(b.z / max(b.w, 1e-3), a.z / max(a.w, 1e-3), along);
-  // streak energy spreads over its length on the sensor
-  float len = length((sa - sb) * vec2(1080.0 * (uOut.x/uOut.y), 1080.0));
-  vA *= clamp(4.0 / max(len, 1.0), 0.04, 1.0) * 2.0;
+  float vZ = mix(a.z/a.w, b.z/b.w, (1.-along)*trail);
   vec4 hit = rainSurfaceProjection * vec4(p*units,1.);
   vec3 rainUv = hit.xyz/hit.w*.5+.5;
   float solid = texture2D(rainSurfaceDepth,rainUv.xy).r;
   if (rainUv.z > solid + .0005) vA=0.;
-  if (a.w < 0.05 || b.w < 0.05) vA = 0.0;
- gl_Position = vec4(pos, vZ, 1.);
+  gl_Position = vec4(pos, vZ, 1.);
 }`;
 export const rainFragment = `
 varying float vA, vU, vL;
 varying vec3 vC;
 void main() {
   float edge = (1.0 - vU*vU) * smoothstep(0.0, 0.3, vL) * (1.0-smoothstep(0.7, 1.0, vL));
-  vec3 exposure = max(vC * vA * edge * .07, vec3(0.));
-  float peak = max(exposure.r, max(exposure.g, exposure.b));
-  gl_FragColor = vec4(exposure / (1. + peak / 1.6), 1.);
+  gl_FragColor = vec4(vC, min(.5, .32*vA*edge));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 export const waterRipples = `vec2 tt_hash22(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));

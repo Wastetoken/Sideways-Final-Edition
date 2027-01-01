@@ -1,18 +1,7 @@
-// Granular engine voice (markeasting/engine-audio model): four looped
-// real-engine recordings — on/off throttle x low/high rpm bands — plus a
-// limiter rattle, all running continuously and mixed per frame:
-//   pitch     — detune in cents from the sim's REAL rpm (gears + limiter
-//               come straight out of physics): (rpm - voice.anchor) * 0.2,
-//               the mapping each sample set was tuned for. Every recording
-//               shifts together with the crank, so a gear drop at fixed road
-//               speed reads as a real rpm jump, not a volume swap.
-//   rpm band  — equal-power low<->high crossfade, full low <= bandLo,
-//               full high >= bandHi
-//   load      — equal-power off<->on crossfade over throttle 0..1, so lifts,
-//               coasts and throttle-steer all read in the exhaust note
-//   limiter   — fades in across limiterRange, no pitch (a rattle, not a tone)
-// Each car carries its own sample set + anchors + levels (see audio.js).
-// update({rpm, throttle}) only — no per-frame allocation, no restarts.
+// Recorded RPM sweeps use adjacent on/off throttle samples. Pitch follows
+// axle RPM and the limiter has a separate loop. Older four-layer recordings
+// still use the detune and band settings supplied with their sample sets.
+import { IDLE_RPM, REDLINE_RPM } from '../physics.js';
 import { getBus } from './audioBus.js';
 
 function seamlessLoop(ctx, src, xfSec) {
@@ -97,8 +86,8 @@ const DETUNE_PER_RPM = 0.2; // cents per rpm above the voice's anchor
 export class EngineVoice {
   // voices: { on_low: {buf, rpm, vol}, off_low, on_high, off_high }
   // limiter: {buf, vol} | null. band: [lo, hi] rpm. limiterRange: [in, full].
-  // ...or sweep mode: { points: [{name, buf}], limiter, limiterRpm, vol }.
-  constructor({ voices, limiter, band, limiterRange, points, limiterRpm, vol }) {
+  // ...or sweep mode: { points: [{name, buf}], limiter, vol }.
+  constructor({ voices, limiter, band, limiterRange, points, vol }) {
     const b = getBus();
     this.ctx = b.ctx;
     // Single sum output, same shape as before.
@@ -110,7 +99,6 @@ export class EngineVoice {
       // RPM changes its weight without restarting it as the new lower neighbor.
       this.mode = 'sweep';
       this.vol = vol ?? 1;
-      this.limiterRpm = limiterRpm || 8200;
       this.axis = { on: [], off: [] };
       this.layers = { on: [], off: [] };
       for (const point of points) {
@@ -207,33 +195,27 @@ export class EngineVoice {
       }
     }
   }
-  _updateSweep(r, th, t, pedal, limiting) {
+  _updateSweep(r, th, t, limiting) {
     const [offW, onW] = eqPow(th);
-    // Limiter: rpm at/above the limiter with the DRIVER's foot in it (the
-    // sim's post-limiter throttle is already trimming by now — gating on it
-    // would flutter). The target is binary; the smoothing is the fade.
-    const foot = Number.isFinite(pedal) ? pedal : th;
-    // Gate on the sim's own limiter state (a cut fired within the last
-    // 120 ms — a bounce in progress), not just frames that end above the
-    // threshold: the cut bites intra-frame, so end-of-frame rpm usually
-    // reads the trough and a pure threshold gate starves. The gain smoothing
-    // below is the fade in/out.
-    const limT = (limiting || (r >= this.limiterRpm && foot > 0.05)) ? 1 : 0;
+    // Only the driveline can signal an ignition cut. Coasting at high
+    // RPM and crossing a recording's upper anchor are both normal.
+    const limT = limiting ? 1 : 0;
     if (this.limV) {
       try { this.limV.g.gain.setTargetAtTime(limT * this.limVol, t, 0.05); } catch {}
     }
-    const duck = 1 - 0.45 * limT; // limiter in: layers step back a little
-    // (0.45, not a full duck-out) so a sustained bounce still sounds like
-    // the engine bouncing, not a rattle loop taking over the mix.
-    this._setPair('on', bracket(this.axis.on, r), onW * duck, r, t);
-    this._setPair('off', bracket(this.axis.off, r), offW * duck, r, t);
+    // Every clip is peak-normalized on load. Restore the level change
+    // from idle through full load before the smoothed layer crossfades.
+    const rev = Math.min(1, Math.max(0, (r-IDLE_RPM)/(REDLINE_RPM-IDLE_RPM)));
+    const level = (.32 + .4 * rev + .28 * th) * (1 - .45 * limT);
+    this._setPair('on', bracket(this.axis.on, r), onW * level, r, t);
+    this._setPair('off', bracket(this.axis.off, r), offW * level, r, t);
   }
-  update({ rpm, throttle, pedal, limiting }) {
+  update({ rpm, throttle, limiting }) {
     if (!this.started) return;
     const t = this.ctx.currentTime;
     const r = Number.isFinite(rpm) ? Math.max(0, rpm) : 1400;
     const th = Math.min(1, Math.max(0, throttle || 0));
-    if (this.mode === 'sweep') { this._updateSweep(r, th, t, pedal, limiting); return; }
+    if (this.mode === 'sweep') { this._updateSweep(r, th, t, limiting); return; }
     const [offW, onW] = eqPow(th);
     const [blo, bhi] = this.band;
     let loW = 1, hiW = 0;
@@ -242,8 +224,7 @@ export class EngineVoice {
       loW = Math.cos(x * 0.5 * Math.PI);
       hiW = Math.cos((1 - x) * 0.5 * Math.PI);
     } else if (!(r <= blo)) { loW = 0; hiW = 1; }
-    const [lin, lfull] = this.limiterRange;
-    const lim = r <= lin ? 0 : r >= lfull ? 1 : (r - lin) / (lfull - lin);
+    const lim = limiting ? 1 : 0;
     const set = (key, w, pitched) => {
       const v = this.voices[key];
       if (!v) return;

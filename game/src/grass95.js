@@ -59,7 +59,7 @@ function placementAt(list,x,z,tolerance){
 }
 export function surfaceHeight(list,x,z,tolerance){return placementAt(list,x,z,tolerance)?.y??NaN;}
 const seeded=(x,z)=>{let s=Math.imul(x,73856093)^Math.imul(z,19349663);return()=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};};
-export const GRASS_LIMITS=Object.freeze({tileMetres:10,grid:24,bladesPerClump:2,maxTiles:64,maxDrawTiles:42,maxSamplesPerFrame:192,buildMs:1.1,highNear:10,highFar:28,medNear:7,medFar:18});
+export const GRASS_LIMITS=Object.freeze({tileMetres:8,grid:24,bladesPerClump:5,maxTiles:64,maxDrawTiles:42,maxSamplesPerFrame:192,buildMs:1.1,highNear:9,highFar:23,medNear:7,medFar:18});
 export const HARUNA_GRASS_LIMITS=Object.freeze({...GRASS_LIMITS,tileMetres:6,grid:27,bladesPerClump:6,maxTiles:54,maxDrawTiles:32,maxSamplesPerFrame:176,highNear:7,highFar:20,medNear:4,medFar:13});
 
 const key=(i,j)=>`${i},${j}`;
@@ -95,8 +95,11 @@ export function createRoadsideGrass(THREE,root,track,parent,classify=null){
     if(!o.isMesh||o.isInstancedMesh||!o.visible||!o.geometry?.attributes?.position)return;
     const materials=Array.isArray(o.material)?o.material:[o.material];
     const roles=materials.map(m=>{
-      const names=[o.name,m?.name||''].join(' '),role=classify?classify(o,names):o.userData.mmRole||'';
-      const kind=haruna?harunaVegetation(role,names):grassSurface(role,names)?'grass':'none';
+      const names=[o.name,m?.name||'',o.userData.terrainBlend?o.userData.surface:''].join(' '),role=classify?classify(o,names):o.userData.mmRole||'';
+      // A blended map has one material for soil and meadow. Keep sparse
+      // dry growth on soil, while paved surfaces still win the height test.
+      const blended=o.userData.terrainBlend && role==='TERRAIN';
+      const kind=haruna?harunaVegetation(role,names):grassSurface(role,names)?'grass':blended?'weed':'none';
       const coverage=kind==='imagery'?coverageSampler(THREE,m?.map,coverageCache):null;
       return {role,kind,coverage,channel:m?.map?.channel||0,grass:kind!=='none'&&(kind!=='imagery'||!!coverage),hard:hardRoles.test(role)};
     });
@@ -159,13 +162,13 @@ export function createRoadsideGrass(THREE,root,track,parent,classify=null){
       indices.push(n+6,n+7,n+8);
     }
   }else{
-    const base=new THREE.Color('#3c5423'),tip=new THREE.Color('#81934a');
-    for(let blade=0;blade<2;blade++){
-      const a=blade*1.75,dx=Math.cos(a),dz=Math.sin(a),h=blade?.135:.18,w=blade?.028:.032;
+    const base=new THREE.Color('#38391a'),tip=new THREE.Color('#afac62');
+    for(let blade=0;blade<L.bladesPerClump;blade++){
+      const a=blade*2.4,dx=Math.cos(a),dz=Math.sin(a),h=.11+.026*(blade%4),w=.010+.002*(blade%3);
       const n=p.length/3;
       for(const [u,t] of [[-1,0],[1,0],[-.58,.54],[.58,.54],[0,1]]){
-        const offset=u*w+.036*t*t,c=base.clone().lerp(tip,t);
-        p.push(dx*offset,h*t,dz*offset);colors.push(c.r,c.g,c.b);
+        const offset=u*w,c=base.clone().lerp(tip,t),bend=.018+.084*t*t;
+        p.push(dx*offset-dz*bend,h*t,dz*offset+dx*bend);colors.push(c.r,c.g,c.b);
       }
       indices.push(n,n+1,n+2,n+1,n+3,n+2,n+2,n+3,n+4);
     }
@@ -274,9 +277,10 @@ export function createRoadsideGrass(THREE,root,track,parent,classify=null){
           // Physical road stays bare. Weeds break up the OUTER dirt edge
           // in occasional uneven tufts rather than a uniform grassy verge.
           if(d<.14)continue;
-          const weed=haruna&&placement.kind==='weed';
-          if(weed&&(d<.52||keep>(.045+.14*patch)*Math.min(1,(d-.52)/.7)))continue;
-          t.placements.push([x,y,z,h*(weed?.63:1),yaw,w*(weed?.74:1),c*(weed?.91:1)]);t.yMin=Math.min(t.yMin,y);t.yMax=Math.max(t.yMax,y);
+          const weed=placement.kind==='weed';
+          if(weed&&!haruna && keep>.28+.62*patch)continue;
+          if(weed&&haruna&&(d<.52||keep>(.045+.14*patch)*Math.min(1,(d-.52)/.7)))continue;
+          t.placements.push([x,y,z,h*(weed&&haruna?.63:1),yaw,w*(weed&&haruna?.74:1),c*(weed?.91:1)]);t.yMin=Math.min(t.yMin,y);t.yMax=Math.max(t.yMax,y);
         }
         if(t.cursor===N*N){finish(t,warm?time-.6:time);job=null;lastRefresh=-Infinity;}
       }

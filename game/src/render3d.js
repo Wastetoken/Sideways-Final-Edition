@@ -1,8 +1,11 @@
-import {collectE46Lights} from './e46Lights.js';
-import {splitChevelleGlass} from './chevelleGlass.js';
+import {dressLandscape,finishRoad} from './landscape.js';
+import {blendTerrain} from './terrainBlend.js';
+import {loadWheelSets} from './wheelSets.js';
+import {launch as CARS} from './roster.js';
+import {installVehicleLamps,setLampState} from './vehicleLamps.js';
 import {releaseMenuGPU} from './menuGpu.js';
 import * as road95 from './ground95.js';
-import { assembleSidewaysCar, loadModularChoices, modularSelectionKey, modularAssetURL } from './modularCars.js';
+import { assembleSidewaysCar, loadModularChoices, modularSelectionKey, loadVehicle } from './modularCars.js';
 import { createRoadsideGrass, harunaTerrainMaterial } from './grass95.js';
 import { captureRenderPose, sampleRenderPose } from './motion95.js';
 import {prepareContacts,plantLibrary} from './contacts.js';
@@ -67,7 +70,7 @@ export async function createView3D(opts) {
   let renderer = null;
   try {
     renderer = new THREE.WebGLRenderer({
-      canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance', // captures stay readable
+      canvas, antialias: opts.quality!=='low', preserveDrawingBuffer: true, powerPreference: 'high-performance', // captures stay readable
     });
   } catch (e) {
     // Same constrained-GPU retry as the showroom: cheap context or clean fail
@@ -81,8 +84,8 @@ export async function createView3D(opts) {
     }
   }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.01;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // texture sharpness: max anisotropic filtering on every texture we upload
@@ -100,8 +103,8 @@ export async function createView3D(opts) {
   // is a dark moonlit rig (headlights, brake glow, stadium spots carry it).
   const DAY = {
     top: 0x2f6fd0, mid: 0xc4d9e6, bot: 0x27312a, fog: 0xb9cdd8, fogD: 0.00016,
-    hemiSky: 0xbcd6ff, hemiGnd: 0x51604a, hemiI: 1.1,
-    sun: 0xfff1d6, sunI: 2.4, expo: 1.15,
+    hemiSky: 0xc9dcff, hemiGnd: 0x817c74, hemiI: 1.23,
+    sun: 0xfff1d6, sunI: 2.55, expo: 1.01,
   };
   const DAY_BASE = { ...DAY };
   const NIGHT = {
@@ -121,7 +124,7 @@ export async function createView3D(opts) {
     moon: 1.0, amb: 0.45, expo: 1.0, shadows: 1, fog: 0.00026,
     head: 2000, cone: 0.6, stad: 1200,
     floods: 1, beam: 0.16, glow: 0.3, lamp: 3,
-    bloom: 0.35, bloomT: 1.6, brake: 4, brakeIdle: 0.7,
+    motionBlur: 1, bloom: 0.35, bloomT: 1.6, brake: 4, brakeIdle: 0.7,
   };
   let light = { ...LIGHT_DEFAULTS };
   if (opts && opts.light && typeof opts.light === 'object') {
@@ -260,6 +263,10 @@ export async function createView3D(opts) {
     bakedSky=skyDomeMat.map; bakedTint=tint;
     bakedEnv = environmentTarget.texture;
     scene.environment = bakedEnv;
+    // Dedicated metal finishes retain the active reflection probe on Low.
+    scene.traverse(o=>{
+      if(o.material?.userData?.rimProbe)o.material.envMap=bakedEnv;
+    });
     if (old) old.dispose();
   }
   bakeEnv();
@@ -331,7 +338,7 @@ export async function createView3D(opts) {
       sc.left=-half;sc.right=half;sc.top=half;sc.bottom=-half;
       sc.near=.5*CAM_S;sc.far=520*CAM_S;sc.updateProjectionMatrix();
     }
-    sun.shadow.normalBias=.075*CAM_S;
+    sun.shadow.normalBias=.032*CAM_S;
     sun.shadow.radius=1.5;
     sun.updateMatrixWorld(true);sun.target.updateMatrixWorld(true);
     // God rays use the shadow camera BEFORE the main renderer's shadow pass.
@@ -568,17 +575,17 @@ export async function createView3D(opts) {
       uOut: {value: new THREE.Vector2()}, uCam: {value: new THREE.Vector3()},
       uPrevVP: {value: new THREE.Matrix4()}, uWindV: {value: new THREE.Vector3()}, uWindTravel: {value: new THREE.Vector3()},
       uAmbient: {value: new THREE.Vector3()}, units: {value: 8}, uTime: {value: 0},
-      uShutter: {value: 1/30}, uFlash: {value: 0}, uRain: {value: 0}, uLCount: {value: 0},
+      uShutter: {value: 1/65}, uFlash: {value: 0}, uRain: {value: 0}, uLCount: {value: 0},
       lamps: {value: []}, dirs: {value: []}, colors: {value: []}, powers: {value: []}, cones: {value: []},
     };
     const mat = new THREE.ShaderMaterial({uniforms, vertexShader:rainVertex, fragmentShader:rainFragment,
-      transparent:true, side:THREE.DoubleSide, forceSinglePass:true, depthWrite:false, blending:THREE.AdditiveBlending});
+      transparent:true, side:THREE.DoubleSide, forceSinglePass:true, depthWrite:false, blending:THREE.NormalBlending});
     const mesh = new THREE.Mesh(geo,mat);
     mesh.frustumCulled=false; mesh.visible=false; mesh.renderOrder=7; scene.add(mesh);
     return {mesh, uniforms, count};
   }
   const rainSurface = makeRainSurface(THREE,renderer,scene);
-  const rainDecks = [rainDeck(22000,9,7),rainDeck(20000,34,24)];
+  const rainDecks = [rainDeck(12000,9,7),rainDeck(17000,34,24)];
   const prevailingWind = new THREE.Vector3(4.5, 0, 12.45);
   let rainElapsed = 0;
   function updateRain(dt, carSpeed) {
@@ -607,7 +614,7 @@ export async function createView3D(opts) {
     U.uCamWorld.value.copy(camP.matrixWorld);
     U.uViewProj.value.multiplyMatrices(camP.projectionMatrix, camP.matrixWorldInverse);
     camP.getWorldPosition(U.uCamPos.value);
-    if (profile.rainRate > 0 && trackGroup?.visible) {
+    if (profile.rainRate > 0) {
       rainSurface.update(U.uCamPos.value,U.uRainV.value,CAM_S);
       rainSurface.updateRipples(rainElapsed);
     }
@@ -644,15 +651,17 @@ export async function createView3D(opts) {
       lampColors[li].copy(lamp.color);
       const headlight = lamp === headL || lamp === headR;
       const gain = headlight ? light.head / 2000 : light.stad / 1200;
-      lampPowers[li] = gain * (headlight ? 420 : lamp.color.b > lamp.color.r ? 18000 : 62000);
+      lampPowers[li] = gain * (headlight ? 220 : lamp.color.b > lamp.color.r ? 18000 : 62000);
       lampCosines[li] = Math.cos(headlight ? lamp.angle : Math.max(lamp.angle, 1.05));
       lampCount++;
     }
     currentRainVP.multiplyMatrices(camP.projectionMatrix, camP.matrixWorldInverse);
     if (previousRainEye.distanceTo(U.uCamPos.value) > CAM_S * 4) previousRainVP.copy(currentRainVP);
     for (const deck of rainDecks) {
-      deck.mesh.visible = profile.rainRate > 0 && !!trackGroup?.visible;
-      deck.mesh.geometry.instanceCount = Math.floor(deck.count * (quality === 'low' ? 0.32 : quality === 'med' ? 0.65 : 1));
+      deck.mesh.visible = profile.rainRate > 0;
+      const budget = quality === 'low' ? .55 : quality === 'med' ? .8 : 1;
+      const density = Math.sqrt(profile.rainRate) * Math.min(1.2, Math.max(1,camP.fov/62));
+      deck.mesh.geometry.instanceCount = Math.min(deck.count,Math.floor(deck.count * budget * density));
       const u = deck.uniforms;
       renderer.getDrawingBufferSize(u.uOut.value);
       u.uCam.value.copy(U.uCamPos.value).divideScalar(CAM_S);
@@ -667,20 +676,23 @@ export async function createView3D(opts) {
       u.powers.value = lampPowers; u.uLCount.value = lampCount;
     }
     const lens = actionCameraPass.uniforms;
-    lens.uInvVP.value.copy(currentRainVP).invert();
-    lens.uPrevVP.value.copy(previousRainVP);
-    lens.uShutterWeight.value = Math.min(2, 1 / (30 * Math.max(dt, 0.001)));
+    const motion = gradePass.uniforms;
+    inverseVP.copy(currentRainVP).invert();
+    motion.uPrevClip.value.multiplyMatrices(previousRainVP,inverseVP);
+    carGroup.updateMatrixWorld();
+    motion.uCar.value.copy(carGroup.matrixWorld).invert().multiply(inverseVP);
+    motion.uExtent.value.set(1.11,1.70,2.22).multiplyScalar(trackCarScale*8);
     camP.getWorldQuaternion(lensOrientation).invert();
     lensWind.copy(U.uWindV.value).applyQuaternion(lensOrientation);
     lens.uLensFlow.value.set(lensWind.x * 0.022, -0.75 + lensWind.y * 0.015);
     previousRainVP.copy(currentRainVP); previousRainEye.copy(U.uCamPos.value);
     U.uLampCount.value = lampCount;
-    rainVolumePass.enabled = !!(trackGroup && trackGroup.visible && profile.rainRate > 0);
+    rainVolumePass.enabled = profile.rainRate > 0;
   }
   function applyRainQuality() {
     const profile = weatherProfile(weatherMode);
     if (rainVolumePass) {
-      rainVolumePass.enabled = !!(trackGroup && trackGroup.visible && profile.rainRate > 0);
+      rainVolumePass.enabled = profile.rainRate > 0;
       rainVolumePass.uniforms.uSteps.value = quality === 'low' ? 6 : (quality === 'med' ? 8 : 12);
     }
   }
@@ -702,12 +714,14 @@ export async function createView3D(opts) {
   }
   const rig = { yaw: 0, fov: 62, init: false, ax: 0, az: 0 };
   const CAMERA_PRESETS = [
-    { id: 'chase', label: 'CHASE', distance: 8, height: 2.4, lead: null, fov: null, collision: true },
+    { id: 'chase', label: 'CHASE', distance: 5.26, height: 2.04, lead: 2.05, fov: null, collision: true },
+    { id: 'wide', label: 'HIGH CHASE', distance: 8.65, height: 3.45, lead: null, fov: null, collision: true },
     { id: 'drone', label: 'CHASE DRONE', distance: 12, height: 5, lead: 6, fov: 65, collision: true },
     { id: 'highDrone', label: 'HIGH DRONE', distance: 16, height: 10, lead: 7, fov: 62, collision: true },
     { id: 'hood', label: 'HOOD', distance: -0.8, height: 1.25, lead: 9, fov: 76, collision: false },
     { id: 'gopro', label: 'GOPRO', distance: 0, height: 1.3, lead: 0, fov: 96, collision: false },
-    { id: 'side', label: 'SIDE', distance: 1.5, height: 3.0, side: 6.5, lead: 6, fov: 68, collision: false },
+    { id: 'side', label: 'SIDE', distance: 3.6, height: 2.55, side: 6.6, lead: 1.45, fov: 58, collision: false },
+    { id: 'trackside', label: 'TRACKSIDE', collision: false },
     { id: 'overhead', label: 'OVERHEAD', distance: 0.5, height: 12, lead: 2, fov: 58, collision: false },
   ];
   let viewMode = 'chase';
@@ -826,29 +840,21 @@ export async function createView3D(opts) {
   let frameDt = 1 / 60, lastZoom = 0.55, lastT = 0;
   // The camera rig reads sm.h from the interpolated chassis pose.
   const sm = { x: 0, y: 0, z: 0, phi: 0, h: 0, hInit: false, init: false };
-  // Tire contact sits exactly ON the sampled surface (offset 0). The old
-  // RIDE=2.0 hand-tuned lift parked every car 2wu above the road on every
-  // map — the float in the bug report. Wheel bottoms are Box3-measured at
-  // load (seatDriveOnTires) so the drive origin IS the contact patch; the
-  // car group rides at sm.h with no extra lift. Heightfield noise (±1.5u on
-  // hills/curbs) is handled by the same blurred field the physics grounds
-  // to — lifting only the visual re-opens the physics/visual split.
+  // Chassis trim in world units. The wheel hubs compensate on their struts.
   let RIDE = 0.0;
-  // The single smoothed chase rig. Yaw comes from a blend of the Rapier
-  // body's rotation() forward and its linvel() direction (sim
-  // velocity/heading fallback when Rapier isn't live), all on
-  // frame-rate-independent exponential damping (yaw 6.5, eye 15, FOV 4):
-  // 8m behind, 2.4m up, speed-scaled look-ahead + slide offset so drifts
-  // frame the road ahead, drift-kicked 60-82 FOV. Wall pull-in pairs a short
-  // Rapier ray (world.castRay, chassis excluded) with the game's visible
-  // fence rails.
+  // The chase orbit follows both heading and velocity. The elevated eye
+  // looks over the roof while collision pull-in clears nearby barriers.
   function frameRig(rc, game) {
     const dt = Math.max(1e-3, Math.min(0.1, frameDt));
     if (cameraControl.mode === 'chase' && (viewMode === 'gopro' || viewMode === 'hood')) {
-      camP.position.set(0, 1.28 * CAM_S, 2.18 * CAM_S);
+      const hood=viewMode==='hood';
+      const back=!!game.input?.lookBack;
+      camP.position.set(0, (back?1.15:hood?1.21:1.28)*CAM_S, (back?-2.32:hood?.8:2.18)*CAM_S);
       carGroup.localToWorld(camP.position);
       carGroup.getWorldQuaternion(camP.quaternion).multiply(mountRotation);
-      camP.fov = viewMode === 'hood' ? 76 : 96;
+      if(back) camP.rotateY(Math.PI);
+      else if(hood) camP.rotateX(-.085);
+      camP.fov = hood ? 58 : 96;
       camP.near = 0.045 * CAM_S;
       const a = cameraAspect();
       camP.aspect = a; camP.updateProjectionMatrix();
@@ -890,15 +896,52 @@ export async function createView3D(opts) {
     camP.near = 0.12 * CAM_S; // tight near plane keeps depth precision at chase distance
     // (far is track-dependent: 6000 on mesh tracks, 40000 on baked-art —
     // the 3500 sky dome fits inside either).
-    // Rig tuning (spec ranges): VELBLEND_MAX 0.65-0.85 (road-ahead vs side
-    // profile), YAW_LAMBDA 5.0-8.0 (heavy head vs quick catch-up).
-    const VELBLEND_MAX = 0.75, YAW_LAMBDA = 6.5;
+    const chase=viewMode==='chase';
+    const sideView=viewMode==='side';
+    const VELBLEND_MAX = sideView ? .32 : .75;
+    const YAW_LAMBDA = chase ? 11.8 : sideView ? 8 : viewMode==='wide' ? 9 : 6.5;
     // Use the interpolated heading and velocity, not the latest raw body.
     // Mixing a 60 Hz camera target with an interpolated car shakes the lens.
     const nosePhi=(rc.angle+rc.driftAngle)*Math.PI/180;
     const fx=Math.sin(nosePhi),fz=-Math.cos(nosePhi);
     const vx=rc.xSpeed*60/CAM_S,vz=-rc.ySpeed*60/CAM_S;
     const speed=Math.hypot(vx,vz);
+    if(viewMode==='trackside'){
+      // Lay out a fixed long lens ahead of the driver. Pick a new position
+      // after the pass or when a hillside obscures the previous one.
+      const S=CAM_S;
+      const x=rc.xPos,z=rc.yPos,y=sm.h+RIDE;
+      const nx=speed>3?vx/speed:fx,nz=speed>3?vz/speed:fz;
+      const eye=camP.position;
+      const passed=(x-eye.x)*nx+(z-eye.z)*nz;
+      const visible=(ex,ey,ez)=>{
+        const dx=(ex-x)/S,dy=(ey-y)/S-.8,dz=(ez-z)/S;
+        const length=Math.hypot(dx,dy,dz);
+        const hit=castCameraRay(x/S,y/S+.8,z/S,dx,dy,dz,length);
+        return hit==null || hit>length-.25;
+      };
+      const cut=!rig.init||passed>12*S||Math.hypot(x-eye.x,z-eye.z)>55*S||
+        !visible(eye.x,eye.y,eye.z);
+      if(cut){
+        rig.init=true;
+        rig.tvSide=-(rig.tvSide||1);
+        const lead=Math.min(38,16+speed*.8);
+        for(const side of [rig.tvSide,-rig.tvSide,0]){
+          const along=side?lead:7;
+          const tx=x+(nx*along-nz*side*8)*S,tz=z+(nz*along+nx*side*8)*S;
+          const ty=Math.max(y+3*S,(sampleH(tx,tz,game)??y)+3*S);
+          eye.set(tx,side?ty:ty+6*S,tz);
+          if(!side||visible(tx,ty,tz))break;
+        }
+      }
+      const range=Math.hypot(eye.x-x,eye.z-z,eye.y-y)/S;
+      const aim=Math.min(.055*speed,1.25)*S;
+      const lens=THREE.MathUtils.clamp(Math.atan2(3.5,range)*360/Math.PI,9,61);
+      rig.fov=cut?lens:rig.fov+(lens-rig.fov)*(1-Math.exp(-6*dt));
+      camP.lookAt(x+nx*aim,y+.78*S,z+nz*aim);
+      camP.aspect=cameraAspect();camP.fov=rig.fov;camP.updateProjectionMatrix();
+      return;
+    }
     // velocity-direction blend: fades in from 2 m/s, capped at VELBLEND_MAX
     // (0.65-0.85: higher points down the road at full lock, lower keeps more
     // of the car's side profile in frame) — no snapping at standstill.
@@ -913,16 +956,23 @@ export async function createView3D(opts) {
       dx /= l; dz /= l;
     }
     // shortest-path yaw smooth (no +/-PI spin). Heavy head, not a GoPro.
-    const targetYaw = Math.atan2(dx, -dz); // phi convention: 0 = north, += right
+    // Weight the travel direction without ever sweeping past the nose
+    // during a spin or driving the camera through the car in reverse.
+    const clamp=THREE.MathUtils.clamp;
+    const beta=Math.atan2(vx*Math.cos(nosePhi)+vz*Math.sin(nosePhi),Math.max(1,vx*fx+vz*fz));
+    const targetYaw=chase ? nosePhi+.68*clamp(beta,-.66,.66)*clamp((speed-2)/2,0,1) : Math.atan2(dx,-dz);
+    const chaseFov=53+23*Math.tanh(speed/29);
+    const back=chase && !!game.input?.lookBack;
     if (!rig.init || Math.hypot(rc.xPos - rig.ax, rc.yPos - rig.az) > 150 * (CAM_S / 8)) {
       rig.yaw = targetYaw; rig.init = true; rig.pull = 1;
       freeLookReset(); // teleports never inherit a stale orbit
-      rig.fov = 60 + 18 * Math.max(0, Math.min(1, speed / 38));
+      rig.roadY = sm.h; rig.bank = 0;
+      rig.fov = chase ? chaseFov : 60 + 18 * Math.max(0, Math.min(1, speed / 38));
       const snapK = (!metricTrack && trackCarScale < 0.8) ? trackCarScale / 0.8 : 1;
       camP.position.set(
-        rc.xPos - dx * 8 * snapK * CAM_S,
-        sm.h + RIDE + 2.4 * snapK * CAM_S,
-        rc.yPos - dz * 8 * snapK * CAM_S);
+        rc.xPos - dx * cameraPreset().distance * snapK * CAM_S,
+        sm.h + RIDE + cameraPreset().height * snapK * CAM_S,
+        rc.yPos - dz * cameraPreset().distance * snapK * CAM_S);
     }
     rig.ax = rc.xPos; rig.az = rc.yPos;
     let d = targetYaw - rig.yaw;
@@ -931,24 +981,33 @@ export async function createView3D(opts) {
     rig.yaw += d * (1 - Math.exp(-YAW_LAMBDA * dt));
     // free-look orbits ON TOP of the chase yaw (the rig keeps following the
     // car underneath, so release always has a live rig to snap back to)
-    const yawE = rig.yaw + freeLook.yaw;
+    const yawE = rig.yaw + freeLook.yaw + (back ? Math.PI : 0);
     const fwx = Math.sin(yawE), fwz = -Math.cos(yawE);
-    // eye: 8m behind, 2.4m up. The pause-menu zoom slider breathes the
-    // distance slightly (1.0x at the 55% default). Sub-0.8 cars (Mt.Drift
-    // 0.5 — squashed world, half-size car) pull the eye in proportionally
-    // so the car keeps its on-screen size: 0.5 -> 5m, not a distant speck at
-    // 8m. 0.8+ tracks are untouched.
     const preset = cameraPreset();
     const zoomK = Math.pow(0.55 / Math.max(0.3, lastZoom || 0.55), 0.7);
     // Local carScale = CAM_S / 8; applying it here would shrink a metre-based camera twice.
     const camK = (!metricTrack && trackCarScale < 0.8) ? trackCarScale / 0.8 : 1;
-    const distM = preset.distance * zoomK * camK, hM = preset.height * zoomK * camK;
+    // Keep the roof below the sightline even at maximum user zoom.
+    const distanceScale=chase ? Math.max(.82,zoomK) : zoomK;
+    const distM = (preset.distance + (chase ? speed*.013 : 0)) * distanceScale * camK
+      * (sideView ? Math.max(1,1.18/cameraAspect()) : 1);
+    const hM = preset.height * (chase ? Math.sqrt(distanceScale) : zoomK) * camK;
     const ax = rc.xPos, az = rc.yPos, ay = sm.h + RIDE;
     const sideM = (preset.side || 0) * zoomK * camK;
     const rightX = Math.cos(yawE), rightZ = Math.sin(yawE);
     let ex = ax - fwx * distM * CAM_S + rightX * sideM * CAM_S;
     let ez = az - fwz * distM * CAM_S + rightZ * sideM * CAM_S;
     let ey = ay + (hM + freeLook.pitch * distM * 0.9) * CAM_S;
+    const grade = clamp(rc.pose?.pitch||0,-.34,.34)*(back?-1:1);
+    if(chase){
+      // Horizontal translation is rigidly tied to the interpolated chassis.
+      // Filter bumps independently, compensating the lag on a sustained grade.
+      const k=1-Math.exp(-7*dt);
+      rig.roadY+=(sm.h-rig.roadY)*k;
+      const lag=clamp((rig.roadY-sm.h)/CAM_S,-.23,.23);
+      ey+=CAM_S*(lag-.6*grade*distM);
+      rig.bank+=(-clamp(game.car.sAy||0,-1.2,1.2)*.038-rig.bank)*k;
+    }
     // keep the eye out of the dirt on crests
     try {
       const g = sampleH(ex, ez, game);
@@ -964,7 +1023,7 @@ export async function createView3D(opts) {
     // If the anchor itself is blocked (car leaning on a rail) there is no
     // valid closer eye, so hold the current framing. The pull fraction is
     // damped (fast in, slow out) so rails can't whip the camera.
-    const MIN_EYE_M = 4.0 * camK, PULL_LIFT_M = 2.0 * camK;
+    const MIN_EYE_M = (chase ? 4.2 : 4) * camK, PULL_LIFT_M = (chase ? 2.8 : 2) * camK;
     let pull = 1;
     try {
       if (preset.collision && game && typeof game.camBlocked === 'function' && !game.camBlocked(ax, az)) {
@@ -998,8 +1057,8 @@ export async function createView3D(opts) {
     } else {
       rig.pull = 1;
     }
-    const followRate = viewMode === 'highDrone' ? 2.8 : viewMode === 'drone' ? 4.2 : 15;
-    const px = 1 - Math.exp(-followRate * dt);
+    const followRate = sideView ? 22 : viewMode === 'highDrone' ? 2.8 : viewMode === 'drone' ? 4.2 : viewMode === 'wide' ? 21 : 15;
+    const px = chase ? 1 : 1 - Math.exp(-followRate * dt);
     camP.position.x += (ex - camP.position.x) * px;
     camP.position.y += (ey - camP.position.y) * px;
     camP.position.z += (ez - camP.position.z) * px;
@@ -1009,15 +1068,18 @@ export async function createView3D(opts) {
     // chase rule, drift*0.35wu, here in meters) so the car reads as moving
     // under the lens instead of the world jerking.
     const driftDeg = rc.driftAngle || 0;
-    const leadM = preset.lead === null ? Math.min(14, 3 + speed * 0.35) : preset.lead;
-    const slideM = Math.max(-3, Math.min(3, driftDeg * 0.35 / (metricTrack ? 8 : CAM_S)));
+    // Aim along the filtered orbit. Long velocity leads used to swing
+    // the entire car out of frame during a fast steering reversal.
+    const leadM = preset.lead ?? Math.min(6.2, 3.25 + speed*.095);
+    const slideM = sideView||chase ? 0 : THREE.MathUtils.clamp(driftDeg*.009,-.42,.42);
     camP.up.set(0, 1, 0);
-    camP.lookAt(ax + (dx * leadM - Math.cos(rig.yaw) * slideM) * CAM_S,
-      ay + 1 * CAM_S, az + (dz * leadM + Math.sin(rig.yaw) * slideM) * CAM_S);
-    // dynamic FOV: 60 cruise -> 78 flat out, plus a drift kick (up to +14,
-    // 82 cap) so big slides read fast instead of polite. Damped.
-    const fovT = preset.fov === null ? Math.min(82, 60 + 18 * Math.max(0, Math.min(1, speed / 38))
-      + Math.min(14, Math.abs(driftDeg) * 0.22)) : preset.fov;
+    const lookX=chase ? (back?-fx:fx) : sideView ? Math.sin(rig.yaw) : dx;
+    const lookZ=chase ? (back?-fz:fz) : sideView ? -Math.cos(rig.yaw) : dz;
+    camP.lookAt(ax + (lookX * leadM - Math.cos(rig.yaw) * slideM) * CAM_S,
+      ay + (chase ? 1.08+grade*leadM : 1) * CAM_S, az + (lookZ * leadM - Math.sin(rig.yaw) * slideM) * CAM_S);
+    if(chase) camP.rotateZ(rig.bank);
+    const fovT = chase ? chaseFov : preset.fov ?? 51 + (viewMode==='wide' ? 16 : 9) * THREE.MathUtils.clamp(speed / 38,0,1)
+      + Math.min(3, Math.abs(driftDeg)*.06);
     rig.fov += (fovT - rig.fov) * (1 - Math.exp(-4 * dt));
     const wantA = cameraAspect();
     if (Math.abs(rig.fov - camP.fov) > 0.01 || Math.abs(wantA - camP.aspect) > 0.001) {
@@ -1124,11 +1186,8 @@ export async function createView3D(opts) {
   // ---- live track mesh (all mesh tracks): the actual GLB, laid flat, registered to
   // the same world coords as the baked art/zones (see tracks.js mesh fit).
   // Heights come from TWO vertex-splat fields: road (road/kerb only) and
-  // ground (terrain only). Mixing them in one average dragged road cells
-  // down toward the terrain (up to ~7u of sink + edge noise), so the car
-  // gets the road surface on-road and blends to terrain past the shoulder.
-  // Both fields are blurred; the car height is ALSO temporally smoothed in
-  // draw(). No per-frame raycast.
+  // ground (terrain only). Blurred fields are for placement and missing
+  // triangles. Suspension, tires, cameras and shadows use the same contact.
   let trackGroup = null, trackMeshUrl = null;
   let trackMixers = []; // per-track AnimationMixers (animated track props) — ticked in draw()
   let hRoad = null, hGround = null; // {x0,z0,cell,nx,ny,vals} in WORLD x/z
@@ -1137,24 +1196,31 @@ export async function createView3D(opts) {
   // Exact ride meshes (BVH): the same road/ground meshes the splat reads,
   // minus paint overlays (^lines$, skidmarks — coplanar decals that read as
   // ground in max-wins and float the car on paint). Raycast per wheel.
-  let rideMeshes = []; // meshes with boundsTree ready
-  let ridePending = []; // collected, BVH building async
-  let rideReady = false;
-  const _gRay = new THREE.Raycaster();
-  _gRay.firstHitOnly = true;
-  const _gDir = new THREE.Vector3(0, -1, 0);
-  const _gOrg = new THREE.Vector3();
-  function meshGroundH(x, z) {
-    if(road95.active)return road95.active.sample(x,z)?.h ?? NaN;
-    if (!rideReady || !rideMeshes.length) return NaN;
-    try {
-      _gOrg.set(x, 2000, z);
-      _gRay.set(_gOrg, _gDir);
-      _gRay.far = 4000;
-      const hits = _gRay.intersectObjects(rideMeshes, false);
-      if (hits && hits.length) return hits[0].point.y;
-    } catch {}
-    return NaN;
+  let rideMeshes = [], rideReady = false;
+  const contactRay = new THREE.Ray();
+  // Static meshes. Cache world bounds and transforms once at track load.
+  // Query both windings because imported tracks can mirror individual nodes.
+  function meshContact(x,z) {
+    if (!rideReady) return null;
+    let best=null;
+    for (const {box,inverse,world,normal,tree,dirt} of rideMeshes) {
+      if (x<box.min.x || x>box.max.x || z<box.min.z || z>box.max.z ||
+          (best && box.max.y<=best.h)) continue;
+      contactRay.origin.set(x,box.max.y+1,z).applyMatrix4(inverse);
+      contactRay.direction.set(0,-1,0).transformDirection(inverse);
+      const hit=tree.raycastFirst(contactRay,THREE.DoubleSide);
+      if (!hit) continue;
+      const h=hit.point.applyMatrix4(world).y;
+      if (best && h<=best.h) continue;
+      const n=hit.face.normal.applyNormalMatrix(normal);
+      if (Math.abs(n.y)<.45) continue;
+      if (n.y<0) n.negate();
+      best={h,nx:n.x,ny:n.y,nz:n.z,surface:dirt?'dirt':'asphalt'};
+    }
+    return best;
+  }
+  function meshGroundH(x,z) {
+    return (road95.active ? road95.active.sample(x,z) : meshContact(x,z))?.h ?? NaN;
   }
   // Driving height logger: sampleH-vs-mesh error on the real racing line.
   const heightLog = { on: false, n: 0, sum: 0, min: 1e9, max: -1e9, minAt: null, maxAt: null, samples: [] };
@@ -1190,7 +1256,7 @@ export async function createView3D(opts) {
         let hR = NaN, hG2 = NaN, hB = NaN, hM = NaN;
         try { hR = bilin(hRoad, x, z); } catch { hR = NaN; }
         try { hG2 = bilin(hGround, x, z); } catch { hG2 = NaN; }
-        try { hB = sampleH(x, z, game); } catch { hB = NaN; }
+        try { hB = fieldGroundH(x, z, game); } catch { hB = NaN; }
         try { hM = meshGroundH(x, z); } catch { hM = NaN; }
         const k = j * cw + i;
         const hasM = Number.isFinite(hM);
@@ -1251,7 +1317,7 @@ export async function createView3D(opts) {
         let hR = NaN, hG2 = NaN, hB = NaN, hM = NaN;
         try { hR = bilin(hRoad, x, z); } catch {}
         try { hG2 = bilin(hGround, x, z); } catch {}
-        try { hB = sampleH(x, z, game); } catch {}
+        try { hB = fieldGroundH(x, z, game); } catch {}
         try { hM = meshGroundH(x, z); } catch {}
         return { x: +x.toFixed(1), z: +z.toFixed(1), field: hB, mesh: hM, err: (Number.isFinite(hB) && Number.isFinite(hM)) ? +(hB - hM).toFixed(2) : null, road: hR, ground: hG2 };
       },
@@ -1364,33 +1430,28 @@ export async function createView3D(opts) {
     const v = bilin(hRoad, x, z);
     return Number.isNaN(v) ? 0 : v;
   }
-  // Ground normal from the heightfield (world units per world unit),
-  // central differences. Null when no field or at no-data edges.
-  function groundNormalAt(x, z) {
-    const g = hRoad || hGround;
-    if (!g) return null;
-    const e = g.cell;
-    const hx1 = bilin(g, x + e, z), hx0 = bilin(g, x - e, z);
-    const hz1 = bilin(g, x, z + e), hz0 = bilin(g, x, z - e);
-    if (!Number.isFinite(hx1) || !Number.isFinite(hx0)
-      || !Number.isFinite(hz1) || !Number.isFinite(hz0)) return null;
-    const nx = -(hx1 - hx0) / (2 * e), nz = -(hz1 - hz0) / (2 * e);
-    const l = Math.hypot(nx, 1, nz) || 1;
-    return { nx: nx / l, ny: 1 / l, nz: nz / l };
-  }
-  // Authoritative ground query (Sideways physics): height + surface normal
-  // in one call. Null when the car is off the sampled field (airborne).
-  function sampleGround(x, z) {
-    if(road95.active)return road95.active.sample(x,z);
-    const g = hRoad || hGround;
-    if (!g) return null;
-    const h = bilin(g, x, z);
+  function sampleGround(x,z,game) {
+    if (road95.active) return road95.active.sample(x,z);
+    const hit=meshContact(x,z);
+    if (hit) return hit;
+    const field=hRoad||hGround;
+    if (!field) return null;
+    // Author heightfield and sparse mesh fallback. Take derivatives of
+    // the same surface we use for height, including beyond the road mask.
+    const h=fieldGroundH(x,z,game);
     if (!Number.isFinite(h)) return null;
-    const n = groundNormalAt(x, z) || { nx: 0, ny: 1, nz: 0 };
-    return { h, nx: n.nx, ny: n.ny, nz: n.nz };
+    const e=field.cell;
+    const at=(x,z)=>fieldGroundH(x,z,game);
+    const dx=(at(x-e,z)-at(x+e,z))/(2*e)||0;
+    const dz=(at(x,z-e)-at(x,z+e))/(2*e)||0;
+    const len=Math.hypot(dx,1,dz);
+    return {h,nx:dx/len,ny:1/len,nz:dz/len};
   }
-  function sampleH(x, z, game) {
-    if(road95.active)return road95.active.sample(x,z)?.h ?? road95.active.ref;
+  function sampleH(x,z,game) {
+    if (road95.active) return road95.active.sample(x,z)?.h ?? road95.active.ref;
+    return meshContact(x,z)?.h ?? fieldGroundH(x,z,game);
+  }
+  function fieldGroundH(x,z,game) {
     // blended ride height: road on-road, terrain off it (10..30u blend band
     // driven by the game's barrier distance; falls back to sampleRoad).
     const r = bilin(hRoad, x, z), t2 = bilin(hGround, x, z);
@@ -1461,7 +1522,7 @@ export async function createView3D(opts) {
     }
     cameraControl.mode = 'chase'; cameraControl.keys.clear();
     actionCameraPass.enabled = lensActive();
-    rig.pull = 1;
+    rig.pull = 1; rig.init=false;
     freeLookReset();
     return cameraPreset().label;
   }
@@ -1735,9 +1796,10 @@ export async function createView3D(opts) {
     return state;
   }
   function updateFlagCloth(dt) {
-    if (!trackGroup || !trackGroup.visible || !flagClothStates.length) return;
+    if (quality==='low' || !trackGroup || !trackGroup.visible || !flagClothStates.length) return;
     const fixed = 1 / 60, dt2 = fixed * fixed;
     for (const s of flagClothStates) {
+      if(!s.mesh.visible)continue;
       s.accumulator = Math.min(0.05, s.accumulator + Math.min(0.05, dt));
       let steps = 0;
       while (s.accumulator >= fixed && steps++ < 3) {
@@ -1843,6 +1905,16 @@ export async function createView3D(opts) {
   foliageDraco.setDecoderPath('../draco/');
   const foliageLoader = new GLTFLoader();
   foliageLoader.setDRACOLoader(foliageDraco);
+  // Photographic leaf cards otherwise retain full daylight at night.
+  // Diffuse shading lets the moon, headlights, shadows and fog reach them.
+  function shadedLeaves(source){
+    const mat=new THREE.MeshLambertMaterial();
+    THREE.Material.prototype.copy.call(mat,source);
+    mat.color.copy(source.color);
+    mat.map=source.map;mat.alphaMap=source.alphaMap;
+    mat.fog=true;mat.toneMapped=true;
+    return mat;
+  }
   function foliageParts(id) {
     const got = foliageCache.get(id);
     if (got) return Promise.resolve(got);
@@ -1858,7 +1930,7 @@ export async function createView3D(opts) {
             const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
             let m = o.material;
             if (Array.isArray(m)) m = m[0];
-            m = m.clone();
+            m = m.isMeshBasicMaterial ? shadedLeaves(m) : m.clone();
             if (m.map) anisoTex(m.map);
             if (m.normalMap) anisoTex(m.normalMap);
             // Smooth the authored leaf-mask edges when the renderer has MSAA.
@@ -1889,24 +1961,41 @@ export async function createView3D(opts) {
   }
   // preload all foliage next to the car (fire and forget — trees pop in)
   function preloadFoliage() { for (const f of FOLIAGE) foliageParts(f.id).catch(() => {}); }
-  // live detail sets for the quality toggle (bushes off + half trees on Low)
+  // Three culls an InstancedMesh as one object. A single visible pine used
+  // to submit every pine on the map. Compact the visible transforms instead.
   const foliageSets = [];
-  function applyFoliageDetail() {
-    // Low shows a quarter of trees (heavy 1M+ tri tracks need the vertex
-    // budget for the mesh itself); Med 80%, High full.
-    // Low hides ALL planted forest (each oak/pine GLB is 1–2MB / tens of
-    // thousands of tris; 120 of them dwarf the track mesh itself and sank
-    // backwoods to ~38fps). Med 80%, High full.
-    const f = quality === 'low' ? 0 : quality === 'med' ? 0.8 : 1;
-    for (const s of foliageSets) {
-      for (const m of s.bushes) m.visible = quality !== 'low' && f > 0;
-      for (const m of s.bushes) m.castShadow = quality === 'high';
-      for (const [mesh, full] of s.treeFull) {
-        if (quality === 'low') { mesh.visible = false; continue; }
-        mesh.visible = true;
-        mesh.count = Math.max(1, Math.floor(full * f));
-        mesh.castShadow = quality === 'high';
+  const foliagePlanes = new THREE.Frustum(), foliageVP = new THREE.Matrix4();
+  function cullForest(){
+    if(!foliageSets.length || quality==='low')return;
+    camP.updateMatrixWorld();
+    foliagePlanes.setFromProjectionMatrix(foliageVP.multiplyMatrices(camP.projectionMatrix,camP.matrixWorldInverse));
+    for(const batch of foliageSets){
+      const {mesh,bounds,colors,matrices,order,bush}=batch;
+      const range=CAM_S*(bush ? (quality==='med'?55:90) : (quality==='med'?120:185));
+      const eye=camP.position;
+      let count=0,dirty=false;
+      for(let i=0;i<bounds.length;i++){
+        const sphere=bounds[i], dist2=eye.distanceToSquared(sphere.center);
+        // Include near off-screen casters so their shadows stay on the road.
+        if(dist2>(range+sphere.radius)**2 ||
+           (dist2>(CAM_S*24)**2 && !foliagePlanes.intersectsSphere(sphere))) continue;
+        if(order[count]!==i){
+          order[count]=i;
+          mesh.instanceMatrix.array.set(matrices.subarray(16*i,16*i+16),16*count);
+          mesh.instanceColor.array.set(colors.subarray(3*i,3*i+3),3*count);
+          dirty=true;
+        }
+        count++;
       }
+      mesh.count=count;
+      mesh.visible=count>0;
+      if(dirty)mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+    }
+  }
+  function applyFoliageDetail() {
+    for(const {mesh} of foliageSets){
+      mesh.visible=quality!=='low';
+      mesh.castShadow=quality==='high';
     }
     // Low skips image-based lighting (PMREM env on every Standard material
     // is a per-fragment cost; the baked art + hemi/sun carry Low fine).
@@ -1979,7 +2068,7 @@ export async function createView3D(opts) {
     group.name = 'planted-foliage';
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     const pv = new THREE.Vector3(), sv = new THREE.Vector3(), col = new THREE.Color();
-    const set = { bushes: [], treeFull: new Map() };
+    const batches=[];
     for (const def of FOLIAGE) {
       const list = slots.filter(s => s[4] === def);
       if (!list.length) continue;
@@ -2004,8 +2093,15 @@ export async function createView3D(opts) {
         // instance matrices are world-space; expand culling spheres to cover them
         im.computeBoundingSphere();
         group.add(im);
-        if (def.kind === 'bush') set.bushes.push(im);
-        else set.treeFull.set(im, list.length);
+        const bounds=list.map((_,i)=>{
+          im.getMatrixAt(i,m4);
+          const sphere=part.geo.boundingSphere.clone().applyMatrix4(m4);
+          sphere.radius+=4; // wind displacement and a small frustum margin
+          return sphere;
+        });
+        batches.push({mesh:im,bush:def.kind==='bush',bounds,
+          matrices:im.instanceMatrix.array.slice(),colors:im.instanceColor.array.slice(),
+          order:Int32Array.from(list,(_,i)=>i)});
       }
     }
     if (!group.children.length) return;
@@ -2017,7 +2113,7 @@ export async function createView3D(opts) {
     group.matrix.copy(inv);
     group.matrixWorldNeedsUpdate = true;
     trackGroup.add(group);
-    foliageSets.push(set);
+    foliageSets.push(...batches);
     applyFoliageDetail();
   }
   // ---- mesh classification for height + shadow work. Mesh names are
@@ -2747,8 +2843,10 @@ export async function createView3D(opts) {
   }
   function cullLocal(eye){
     const scale=quality==='low'?.6:quality==='med'?.8:1;
+    // At this distance the night fog transmits less than 0.5% of the light.
+    const horizon=isNight && scene.fog?.isFogExp2 ? 2.35/scene.fog.density : Infinity;
     for(const b of localBatches){
-      const range=b.radius+scale*b.limit;
+      const range=b.radius+Math.min(horizon,scale*b.limit);
       b.mesh.visible=b.center.distanceToSquared(eye)<=range*range;
       if(b.shadowRange) b.mesh.castShadow=quality==='high'&&b.mesh.visible; // shadow frustum performs caster culling, never car proximity
     }
@@ -3127,18 +3225,18 @@ export async function createView3D(opts) {
     const weatherGlare = weatherMode === 'storm' ? 2.25 : (weatherMode === 'rain' ? 1.8 : 1);
     for (const hm of haloMats) hm.opacity = Math.min(1, light.glow * weatherGlare);
     try { rebuildStadium.panelMat.color.setScalar(floodsOn ? Math.max(1, light.lamp) : 1); rebuildStadium.panelMat.map = floodsOn ? rebuildStadium.ledLit : rebuildStadium.ledDark; } catch {}
-    const headsOn = isNight;
-    headL.visible = headR.visible = headsOn;
-    headL.intensity = headR.intensity = headsOn ? light.head : 0;
-    headL.angle = headR.angle = light.cone;
+    const headsOn = drivingLights() && light.head>0;
+    updateVehicleLights(false);
+    for(const [key,rig] of carLightMats)if(!key.includes('|player|'))
+      setLampState(rig,headsOn?light.head/2000:0,false,light);
     rainLightRefs.length = 0;
     stadiumGroup.traverse((c) => { if (c.isSpotLight && floodsOn) rainLightRefs.push(c); });
     if (headsOn) rainLightRefs.push(headL, headR);
     // Day reads the same sliders as scales around the authored day rig, so
     // the LIGHTING panel stays live in daylight (defaults reproduce the old
     // look exactly). Only the true light sources stay night-only.
-    hemi.intensity = isNight ? (light.amb * 1.35) : DAY.hemiI * (light.amb / 0.35);
-    sun.intensity = isNight ? light.moon : DAY.sunI * (light.moon / 0.9);
+    hemi.intensity = isNight ? (light.amb * 1.35) : DAY.hemiI * (light.amb / LIGHT_DEFAULTS.amb);
+    sun.intensity = isNight ? light.moon : DAY.sunI * (light.moon / LIGHT_DEFAULTS.moon);
     // Lamp glass at authored levels by day: driving it at 3.0 in sunlight
     // pushed every white fitting over the bloom threshold (the giant white
     // spikes). Night flares it to the lamp slider, scaled: raw slider values
@@ -3152,8 +3250,8 @@ export async function createView3D(opts) {
     // not as a uniform grey veil over the whole camera view.
     scene.fog.density *= 1 + weatherHaze * 0.3;
     try {
-      bloomPass.strength = light.bloom * (weatherMode === 'storm' ? 1.6 : (weatherMode === 'rain' ? 1.4 : 1));
-      bloomPass.threshold = Math.max(1.3, light.bloomT - (weatherMode === 'storm' ? 0.18 : (weatherMode === 'rain' ? 0.10 : 0)));
+      bloomPass.strength = light.bloom * (isNight ? 1 : .36) * (weatherMode === 'storm' ? 1.6 : (weatherMode === 'rain' ? 1.4 : 1));
+      bloomPass.threshold = Math.max(1.3, (isNight ? 1 : 1.42)*light.bloomT - (weatherMode === 'storm' ? 0.18 : (weatherMode === 'rain' ? 0.10 : 0)));
       bloomPass.radius = weatherMode === 'storm' ? 0.92 : (weatherMode === 'rain' ? 0.82 : 0.5);
     } catch {}
     // Night keeps real moon shadows (restored — nights have shadows in
@@ -3245,6 +3343,7 @@ export async function createView3D(opts) {
         }
       } catch {}
     }
+    godPass.enabled=shaftsVisible();
     bakeEnv();
     try { if (quality === 'low') scene.environment = null; } catch {}
     applyNightLights();
@@ -3348,7 +3447,7 @@ export async function createView3D(opts) {
     windTarget = weatherProfile(weatherMode).wind;
     const storm = weatherMode === 'storm' ? 1 : (weatherMode === 'rain' ? 0.62 : (weatherMode === 'damp' ? 0.18 : 0));
     weatherStormTarget = storm;
-    godPass.enabled = quality === 'high' && weatherMode !== 'storm';
+    godPass.enabled = shaftsVisible();
     // In this shader uCover is the density threshold, so lower means MORE
     // cloud. The old sign was backwards and selected storms cleared the sky.
     cloudUni.uCover.value = Math.max(0.12, (CLOUD_COVER[skyKey] || 0.44) - storm * 0.30);
@@ -3421,7 +3520,7 @@ export async function createView3D(opts) {
       detachVenue();
       roadsideGrass?.dispose(); roadsideGrass=null;
       localBatches.length=0;
-      ridePending=[]; rideMeshes=[];rideReady=false;
+      rideMeshes=[];rideReady=false;
       if (trackGroup) {
         scene.remove(trackGroup);
         // free GPU memory: repeated track switches re-ran this loader
@@ -3450,6 +3549,20 @@ export async function createView3D(opts) {
       }
       trackGroup = new THREE.Group();
       if(track.local)gltf.scene.traverse(o=>{if(o.isMesh)o.userData.mmRole=importedRole(o,gltf.scene)});
+      if(track.local){
+        const land=[],trees=[];
+        gltf.scene.traverse(o=>{
+          if(!o.isMesh)return;
+          if(/^(TERRAIN|GROUND|BACKDROP|KERB|VERGE)$/.test(o.userData.mmRole))land.push(o);
+          if(/^(TREE|BUSH)$/.test(o.userData.mmRole))trees.push(o);
+        });
+        const stats=gltf.scene.userData.track?.accuracy?.proceduralGround;
+        // Old imagery-only maps misread gray rock/shadow as isolated paving.
+        // Never downgrade mapped hard surfaces or touch authored meshes.
+        blendTerrain(THREE,land,4,stats?.imagery>0 && stats.mapped===0,trees);
+        try { await dressLandscape(THREE,gltf.scene,track.route95,foliageLoader); }
+        catch(err) { console.warn('[Map Maker] Landscape detail unavailable',err); }
+      }
       trackGroup.add(gltf.scene);
       // No rotation of our own: the file's root node already lays the track
       // flat (applying another -90° stood it up vertically). Auto-register:
@@ -3563,6 +3676,26 @@ export async function createView3D(opts) {
         trackGroup.updateMatrixWorld(true);
         trackGroup.userData = { s: sFit };
       }
+      if (track.builtIn && track.id==='japanese') {
+        // This flat circuit stacks sand and grass planes 27 and 48 cm
+        // under the tarmac to separate the artwork. Keep that order, but
+        // leave a shallow runoff lip. Move the actual geometry before
+        // building both the ride mesh and the visual batches.
+        const roadTop=new THREE.Box3();
+        for (const o of roadList) roadTop.expandByObject(o);
+        trackGroup.traverse(o=>{
+          if (!o.isMesh || o.userData.mmRole!=='GROUND') return;
+          const lip=/^Sand_Sand/.test(o.name) ? .025 :
+            /^Terrain_Grass/.test(o.name) ? .045 : 0;
+          if (!lip) return;
+          const bounds=new THREE.Box3().setFromObject(o);
+          if (bounds.max.y-bounds.min.y>.01*track.physicsScale) return;
+          const origin=o.getWorldPosition(new THREE.Vector3());
+          origin.y+=roadTop.max.y-lip*track.physicsScale-bounds.max.y;
+          o.position.copy(o.parent.worldToLocal(origin));
+        });
+        trackGroup.updateMatrixWorld(true);
+      }
       if(physicsRoot)prepareContacts(physicsRoot,trackGroup,track);
       if(track.local)road95.install(physicsRoot||trackGroup,trackGroup,track);
       // graphics: shadow flags + material tuning for the live mesh
@@ -3595,7 +3728,12 @@ export async function createView3D(opts) {
             // exported architectural shells and thin roadside/paint surfaces.
             // Clone only the changed policy, never mutate a shared GLB material.
             let mat = source;
-            if (policy.doubleSided || policy.marking) {
+            if(policy.foliage && (source.isMeshBasicMaterial || source.emissive?.getHex())){
+              let variants=importedMaterialCache.get(source);
+              if(!variants)importedMaterialCache.set(source,variants=new Map());
+              if(!variants.has('canopy'))variants.set('canopy',shadedLeaves(source));
+              mat=variants.get('canopy');
+            } else if (policy.doubleSided || policy.marking) {
               let variants = importedMaterialCache.get(source);
               if (!variants) importedMaterialCache.set(source, variants = new Map());
               const key = policy.marking ? 'marking' : 'architecture';
@@ -3624,6 +3762,7 @@ export async function createView3D(opts) {
               return variants.get(key);
             });
           }
+          if(o.geometry.attributes.roadSection)for(const mat of materials)if(mat?.map)finishRoad(mat,role==='VERGE');
           o.material = Array.isArray(original) ? materials : materials[0];
           if (policy.marking) o.renderOrder = 2;
           if (policy.foliage) {
@@ -3633,7 +3772,7 @@ export async function createView3D(opts) {
             const bounds = o.isInstancedMesh ? o.boundingSphere : o.geometry.boundingSphere;
             if (bounds) {
               const sphere = bounds.clone().applyMatrix4(o.matrixWorld);
-              const reach = { TREE: 280, GRASS: 65, GRASS_DETAIL: 65, BUSH: 120, ROCK: 160, FLOWER: 65 }[role];
+              const reach = o.userData.landscape && role==='TREE' ? 640 : { TREE: 280, GRASS: 65, GRASS_DETAIL: 65, BUSH: 120, ROCK: 160, FLOWER: 65 }[role];
               const mapScale=trackGroup.userData.s||track.physicsScale;
               localBatches.push({ mesh: o, center: sphere.center, radius: sphere.radius, limit: reach * mapScale, shadowRange: /^(TREE|BUSH)$/.test(role)&&o.userData.shadow!==false ? Math.min(220,55*mapScale):0 });
             }
@@ -4114,49 +4253,30 @@ export async function createView3D(opts) {
       // the wheels raycast triangles, not blurred cells. Sideways skips this
       // (author .f32 is already single-layer exact; its visuals live in
       // lightsGroup, not trackGroup).
-      rideMeshes = []; ridePending = []; rideReady = false;
-      if (!track.local && track.id !== 'sideways') {
-        try {
-          const overlayRe = /^(lines|line)$|skidmarks|white_line|roaddecals/i;
-          trackGroup.updateMatrixWorld(true);
-          (physicsRoot||trackGroup).traverse((o) => {
-            if (!o.isMesh) return;
-            const nm = chainStrOf(o);
-            if (/SIDEWAYS_ZONES/i.test(nm)) return;
-            const ms = matStrOf(o);
-            const isRoad = isRoadMesh(o, nm, ms);
-            const isGround = isGroundMesh(o, nm, ms);
-            if (!isRoad && !isGround) return;
-            // Paint overlays ride 0.3-1wu above the asphalt to avoid z-fight;
-            // max-wins reads them as ground and floats the car on paint.
-            // The car rides the base beneath, never the paint.
-            try {
-              const mats = Array.isArray(o.material) ? o.material : [o.material];
-              const allOverlay = mats.length && mats.every((m) => m && overlayRe.test(m.name || ''));
-              if (allOverlay) return;
-            } catch {}
-            ridePending.push(o);
-          });
-          // Async BVH build (one chunk per frame — a 46MB mesh builds in
-          // ~1-2s without freezing the drive). Wheels use the field until
-          // each mesh lands, then cut over to exact automatically.
-          (async () => {
-            try {
-              const batch=ridePending;
-              for (const m of batch) {
-                if(batch!==ridePending)return;
-                try {
-                  const g = m.geometry;
-                  if (!g) continue;
-                  if (!g.boundsTree) g.boundsTree = new MeshBVH(g, { verbose: false });
-                  rideMeshes.push(m);
-                } catch (e) { console.warn('[3d] BVH build failed', e); }
-                await new Promise((r) => setTimeout(r, 0));
-              }
-              if (batch===ridePending && rideMeshes.length) rideReady = true;
-            } catch {}
-          })();
-        } catch (e) { console.warn('[3d] ride mesh collect failed', e); }
+      rideMeshes=[]; rideReady=false;
+      if (!road95.active && track.id !== 'sideways') {
+        // Build before the first physics tick. Switching the support height
+        // after spawn applied an impulse even when the driver was stationary.
+        const root=physicsRoot||trackGroup;
+        root.updateMatrixWorld(true);
+        root.traverse(o=>{
+          if (!o.isMesh || !o.geometry?.attributes.position) return;
+          const nm=chainStrOf(o),ms=matStrOf(o);
+          if (/SIDEWAYS_ZONES|skidmarks?|roaddecals|white_line|collider/i.test(nm) ||
+              /^(lines?|meta)$/i.test(ms)) return;
+          const road=isRoadMesh(o,nm,ms);
+          if (!road && !isGroundMesh(o,nm,ms)) return;
+          try {
+            const g=o.geometry,world=o.matrixWorld.clone();
+            g.boundsTree ||= new MeshBVH(g,{verbose:false});
+            if (!g.boundingBox) g.computeBoundingBox();
+            rideMeshes.push({tree:g.boundsTree,world,inverse:world.clone().invert(),
+              normal:new THREE.Matrix3().getNormalMatrix(world),
+              box:g.boundingBox.clone().applyMatrix4(world),
+              dirt:!road || isMtSandMesh(o)});
+          } catch (error) { console.warn('[3d] ride mesh',o.name,error); }
+        });
+        rideReady=rideMeshes.length>0;
       }
       // Sideways comp oval: the owner ships a SINGLE-LAYER author ground
       // (ground-heightfield.f32, glTF world meters) plus a GROUND_Collider
@@ -4226,6 +4346,7 @@ export async function createView3D(opts) {
       // sitting on another track's heights or floating over the void.
       if (pendingMeshUrl === spec.url) { pendingMeshUrl = null; trackMeshUrl = null; }
       hRoad = null; hGround = null;
+      rideMeshes=[]; rideReady=false;
       ground.visible = true; skirt.visible = true;
     } finally { draco?.dispose(); }
   }
@@ -4257,7 +4378,7 @@ export async function createView3D(opts) {
     fallback.scale.setScalar(metricTrack ? trackCarScale : 1);
     stadiumWalls = (track && track.walls) || null; // floodlight tower ring
     try { applySky(track && track.id); } catch {} // panorama + haze match
-    try { blob.scale.set(trackCarScale, trackCarScale, 1); } catch {} // shadow matches the car
+
     // mesh tracks show the live GLB instead of the baked-art plane — but
     // only once it has actually loaded. While a new mesh downloads (or if
     // it fails), the baked ground stays visible and heights stay cleared,
@@ -4274,6 +4395,7 @@ export async function createView3D(opts) {
       pendingMeshUrl = null;
       roadsideGrass?.dispose(); roadsideGrass=null;delete globalThis.__sidewaysGrass;
       meshPromise = Promise.resolve();
+      rideMeshes=[]; rideReady=false;
       hRoad = null; hGround = null; fencePoints = null; fenceSrc = null;
       if (trackGroup) trackGroup.visible = false;
       ground.visible = true; skirt.visible = true;
@@ -4324,14 +4446,8 @@ export async function createView3D(opts) {
   // model, so they follow automatically. The model cache key includes the
   // scale, so a track switch rebuilds once on the loading screen.
   let trackCarScale = 1;
-  const CARS = [
-    { id: 'subie', name: 'Subie', url: 'src/models/subie-modular.glb' },
-    { id: 'cheby', name: 'Chevelle', url: 'src/models/cheby-modular.glb' },
-    { id: 'fard', name: 'Fard', url: 'src/models/fard-modular.glb' },
-    { id: 'bmv', name: 'BMV', url: 'src/models/bmv-modular.glb' },
-    { id: 'e46', name: 'BMW M3 E46', url: 'src/models/e46-modular.glb' },
-  ];
-  const carRaw = new Map(); // id -> loaded GLB scene, cloned per model build
+
+
   let pendingMods = null; // latest setMods() state, applied on (re)build
   function levinState() { return pendingMods || {}; }
   const carGroup = new THREE.Group();
@@ -4352,144 +4468,46 @@ export async function createView3D(opts) {
     fallback.add(body, cabin);
   }
   carGroup.add(fallback);
-  // night headlights: twin spots riding the car group (aimed by its yaw +
-  // terrain pitch/roll), lighting road/rails/grass/trees wherever aimed
-  const headL = new THREE.SpotLight(0xfff3d0, 0, 1200, 0.6, 0.8, 1.6);
-  headL.position.set(-13, 10, 12);
-  headL.target.position.set(-20, 0, 200);
-  const headR = new THREE.SpotLight(0xfff3d0, 0, 1200, 0.6, 0.8, 1.6);
-  headR.position.set(13, 10, 12);
-  headR.target.position.set(20, 0, 200);
-  carGroup.add(headL, headL.target, headR, headR.target);
-  // ---------- per-car taillights: real lens geometry only ----------
-  // The old shared 4-box cluster put identical rectangles on all three cars
-  // and parked them under the bumper; the authored-box sequel (tri-bar /
-  // panel boxes seated in drive space) rendered offset from the body as big
-  // floating orange squares. So: NO authored boxes, ever. Brake light comes
-  // only from the author's own lens geometry — bmv's lit lens polygons
-  // extracted into a dedicated brake mesh, everything else via red-material
-  // evidence (name pass) and red clones of rear lamp materials (positional
-  // pass in collectCarLights). New geometry is only ever parented to a body
-  // mesh it was taken from, so it cannot float off the car.
-  // Brake-animated through carLightMats like any other lamp material.
-  function makeBrakeMat(mul) {
-    const m = new THREE.MeshStandardMaterial({
-      color: 0x1a0202, roughness: 0.35, metalness: 0,
-      emissive: 0xff2211, emissiveIntensity: 0.7,
-    });
-    m.envMapIntensity = 0.15; // lamps are light sources: must not mirror the sky
-    m.userData.brakeMul = mul || 1; // big lenses need less drive or they bloom white
-    return m;
-  }
-  // (no authored lamp boxes: they rendered offset from the body as big
-  // floating orange squares. Brake light comes only from real lens
-  // geometry via the passes in collectCarLights.)
-  const _emiCanvas = (typeof document !== 'undefined') ? document.createElement('canvas') : null;
-  const _emiCache = { key: null, d: null };
-  function emiBright(m, u, v) {
-    try {
-      const t = m.emissiveMap;
-      if (!t || !t.image || !_emiCanvas) return 0;
-      const img = t.image;
-      // GLTFLoader hands us ImageBitmap (no complete/naturalWidth — always
-      // decoded) or HTMLImageElement (decode later): handle both.
-      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-      if (!w || !h) return -1; // not decoded yet
-      const key = m.name + w + 'x' + h;
-      if (_emiCache.key !== key) {
-        _emiCanvas.width = w; _emiCanvas.height = h;
-        _emiCanvas.getContext('2d').drawImage(img, 0, 0);
-        _emiCache.key = key;
-        _emiCache.d = _emiCanvas.getContext('2d').getImageData(0, 0, w, h);
-      }
-      const dd = _emiCache.d;
-      const x = Math.min(dd.width - 1, Math.max(0, Math.floor(u * dd.width)));
-      const yy = Math.min(dd.height - 1, Math.max(0, Math.floor((1 - v) * dd.height)));
-      const i = (yy * dd.width + x) * 4;
-      return Math.max(dd.data[i], dd.data[i + 1], dd.data[i + 2]) / 255;
-    } catch { return 0; }
-  }
-  // BMV real lenses: copy the author's own glowing rear polygons into a
-  // dedicated opaque brake mesh (offset a hair rearward so it covers the
-  // shared material's white head-glow underneath). Meshes without an
-  // emissiveMap are skipped before touching triangles; the band test runs
-  // in raw space (mesh-local == raw; normalized = raw*k + drive.position).
-  // Returns false when the textures aren't decoded yet — caller retries
-  // once they're in (see the bmv retry in draw).
-  function extractBmvLenses(drive, brake) {
-    let missingTex = false;
-    try {
-      const k = drive.scale.x || 1;
-      const ox = drive.position.x, oy = drive.position.y, oz = drive.position.z;
-      // normalized rear band -> raw thresholds
-      const zMax = (-8 - oz) / k, zMin = (-20 - oz) / k;
-      const xMax = 8 / k, yMin = (4 - oy) / k, yMax = (9 - oy) / k;
-      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-      drive.traverse((o) => {
-        if (!o.isMesh) return;
-        const g = o.geometry;
-        const pos = g.attributes.position, uvA = g.attributes.uv, idx = g.index;
-        if (!pos || !uvA) return;
-        const ms = Array.isArray(o.material) ? o.material : [o.material];
-        if (!ms.some((m) => m && m.emissiveMap)) return; // 95% of geometry skipped here
-        const nT = idx ? idx.count / 3 : pos.count / 3;
-        const myP = [], myN = [], myIX = [], myMap = new Map();
-        const myPush = (vi) => {
-          let id = myMap.get(vi);
-          if (id === undefined) {
-            id = myP.length / 3;
-            myMap.set(vi, id);
-            // extraction mesh is a child of o (identity): store RAW coords
-            myP.push(pos.getX(vi), pos.getY(vi), pos.getZ(vi));
-            const n = g.attributes.normal;
-            if (n) myN.push(n.getX(vi), n.getY(vi), n.getZ(vi));
-            else myN.push(0, 0, -1);
-          }
-          return id;
-        };
-        for (let t = 0; t < nT; t++) {
-          const ia = idx ? idx.getX(3 * t) : 3 * t, ib = idx ? idx.getX(3 * t + 1) : 3 * t + 1, ic = idx ? idx.getX(3 * t + 2) : 3 * t + 2;
-          const m = ms[0];
-          if (!m || !m.emissiveMap) continue;
-          a.fromBufferAttribute(pos, ia); b.fromBufferAttribute(pos, ib); c.fromBufferAttribute(pos, ic);
-          const cx = (a.x + b.x + c.x) / 3;
-          if (cx < -xMax || cx > xMax) continue;
-          const cy = (a.y + b.y + c.y) / 3;
-          if (cy < yMin || cy > yMax) continue;
-          const cz = (a.z + b.z + c.z) / 3;
-          if (cz > zMax || cz < zMin) continue;
-          const u = (uvA.getX(ia) + uvA.getX(ib) + uvA.getX(ic)) / 3, v = (uvA.getY(ia) + uvA.getY(ib) + uvA.getY(ic)) / 3;
-          const e = emiBright(m, u, v);
-          if (e < 0) { missingTex = true; continue; }
-          if (e < 0.4) continue;
-          myIX.push(myPush(ia), myPush(ib), myPush(ic));
-        }
-        if (!myIX.length) return;
-        const hg = new THREE.BufferGeometry();
-        hg.setAttribute('position', new THREE.Float32BufferAttribute(myP, 3));
-        hg.setAttribute('normal', new THREE.Float32BufferAttribute(myN, 3));
-        hg.setIndex(myIX);
-        const mm = makeBrakeMat();
-        const mesh = new THREE.Mesh(hg, mm);
-        mesh.position.z = -0.08 / k; // raw units: a hair rearward
-        mesh.userData.isTailLamp = true;
-        o.add(mesh); // o is identity: lands exactly on source polys
-        brake.push(mm);
-      });
-      if (missingTex && !brake.length) return false;
-      return brake.length > 0;
-    } catch { return brake.length > 0; }
-  }
-  // The name pass found no red evidence: try the author's own lens
-  // geometry (bmv extraction). Anything else is covered by the positional
-  // pass below — never authored boxes (they floated off the car).
-  function buildTailLamps(id, drive, brake) {
-    if (id === 'bmv') extractBmvLenses(drive, brake);
-  }
-  // (positional pass in collectCarLights clones real rear lamp materials
-  // red — the only other brake-light source; nothing authored.)
+  // Same model-local sockets for the lens, light cone, road reflection
+  // and rain scattering. Positions include ride height and track scaling.
+  const headL = new THREE.SpotLight(0xfff3df,0,0,.6,.84,1.6);
+  const headR = headL.clone();
+  const headlights=[headL,headR];
+  carGroup.add(headL,headL.target,headR,headR.target);
   let model = null, modelId = null;
-  let bmvRetry = 0; // extraction needs decoded textures; retry a few seconds
+  const carLightMats=new Map();
+  function drivingLights(){
+    return isNight || timeOfDayPreset==='dawn' || timeOfDayPreset==='sunset' ||
+      weatherMode==='rain' || weatherMode==='storm';
+  }
+  function updateVehicleLights(braking){
+    const rig=carLightMats.get(modelId);
+    const level=drivingLights()?Math.max(0,light.head/2000):0;
+    if(rig){
+      model.updateMatrix();
+      setLampState(rig,level,braking,light);
+    }
+    for(let i=0;i<2;i++){
+      const spot=headlights[i],socket=rig?.sources[i];
+      spot.visible=!!socket && level>0;
+      if(!spot.visible){ spot.intensity=0;continue; }
+      spot.position.copy(socket).applyMatrix4(model.matrix);
+      spot.position.z+=.035*CAM_S;
+      spot.target.position.copy(spot.position);
+      spot.target.position.z+=22*CAM_S;
+      spot.target.position.x+=(i?1:-1)*.60*CAM_S;
+      spot.target.position.y-=.73*CAM_S;
+      spot.distance=65*CAM_S;
+      spot.angle=light.cone;
+      spot.intensity=level*1120*(CAM_S/8)**spot.decay;
+    }
+  }
+  function releaseVehicleLights(key){
+    const rig=carLightMats.get(key);
+    if(!rig)return;
+    for(const m of [...rig.head,...rig.brake])m.dispose();
+    carLightMats.delete(key);
+  }
   const carCache = new Map(); // id -> scene (reused across switches)
   const dracoCar = new DRACOLoader();
   dracoCar.setDecoderPath('../draco/');
@@ -4531,14 +4549,35 @@ export async function createView3D(opts) {
         for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
           if (mm[k]) anisoTex(mm[k]);
         }
+        // Refractive windows trigger a second render of the whole circuit,
+        // even for a thumbnail-sized car. Use single-pass tinted glass while
+        // driving. Keep the original glass for close-up garage inspection.
+        if(mm.transmission>0){
+          const glass=mm.clone();
+          glass.opacity=Math.min(mm.opacity,Math.max(.20,1-.74*mm.transmission));
+          glass.transmission=0;
+          glass.transparent=true;glass.depthWrite=false;glass.forceSinglePass=true;
+          glass.roughness=.14;glass.metalness=.08;
+          mats[mi]=glass;
+          continue;
+        }
+        if(mm.userData.wheelSurface || o.userData.wheelAlignment){
+          if(mm.metalness>.1){
+            const metal=mm.clone();
+            metal.userData.rimProbe=true;
+            metal.envMap=bakedEnv;
+            mats[mi]=metal;
+          }
+          continue;
+        }
         if(exactE46||mm.userData.customFinish||mm.userData.chevelleGlass||mm.userData.chevelleHead)continue;
         if (/tire|wheel|rim/.test(nm)) {
           mm.roughness = 0.9;
           mm.metalness = 0;
         } else if (/glass|window|shield/.test(nm) || mm.transparent) {
-          mm.roughness = 0.06;
+          mm.roughness = 0.18;
           mm.metalness = 0.1;
-          mm.envMapIntensity = 1.8;
+          mm.envMapIntensity = 1.05;
         } else if (mm.roughness < 0.75) {
           // NOTE: MeshPhysicalMaterial.copy(standardMat) crashes on r160
           // (it blindly copies clearcoatNormalScale from the source, which
@@ -4555,7 +4594,7 @@ export async function createView3D(opts) {
           phys.emissiveMap = mm.emissiveMap || null;
           phys.alphaMap = mm.alphaMap || null;
           if ('aoMapIntensity' in phys && mm.aoMapIntensity !== undefined) phys.aoMapIntensity = mm.aoMapIntensity;
-          phys.roughness = mm.roughness;
+          phys.roughness = Math.max(.26,mm.roughness);
           if (mm.emissive) phys.emissive.copy(mm.emissive);
           phys.emissiveIntensity = (mm.emissiveIntensity !== undefined) ? mm.emissiveIntensity : 1;
           phys.side = mm.side;
@@ -4567,9 +4606,9 @@ export async function createView3D(opts) {
           for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
             if (phys[k]) anisoTex(phys[k]);
           }
-          phys.metalness = 0.45;
-          phys.clearcoat = 0.5;
-          phys.clearcoatRoughness = 0.08;
+          phys.metalness = Math.min(.35,mm.metalness);
+          phys.clearcoat = 0.32;
+          phys.clearcoatRoughness = 0.21;
           if (!phys.envMapIntensity || phys.envMapIntensity < 1) phys.envMapIntensity = 1.0;
           mats[mi] = phys;
         }
@@ -4579,184 +4618,10 @@ export async function createView3D(opts) {
     });
     return s;
   }
-  // per-car emissive refs: red emissives (or red lamp plastics) are brake
-  // lights (brighten under braking), the rest are headlights (constant).
-  // Filled in setCarModel, after the physical conversion in normalizeCar.
-  const carLightMats = new Map(); // id -> { brake: [], head: [] }
-  function collectCarLights(id, root) {
-    if(String(id).split('|')[0]==='e46'){
-      carLightMats.set(id,collectE46Lights(root));return;
-    }
-    const brake = [], head = [];
-    const seen = new Set();
-    root.traverse((o) => {
-      if (!o.isMesh) return;
-      if (o.userData && o.userData.isTailLamp) return; // our own lamps, not evidence
-      const mt = o.material;
-      const mats = Array.isArray(mt) ? mt : (mt ? [mt] : []);
-      for (const mm of mats) {
-        if (!mm || !mm.emissive || mm.userData.chevelleGlass || seen.has(mm)) continue;
-        seen.add(mm);
-        const e = mm.emissive;
-        const lit = e.r > 0.01 || e.g > 0.01 || e.b > 0.01;
-        const nm = ((mm.name || '') + ' ' + (o.name || '')).toLowerCase();
-        const lampy = /tail|brake|lamp|light|head/.test(nm);
-        const c = mm.color;
-        const redPlastic = lampy && c && c.r > 0.35 && c.r > c.g * 1.4 && c.r > c.b * 1.4;
-        if ((lit && e.r > e.g && e.r > e.b) || (!lit && redPlastic)) {
-          if (!lit) { mm.emissive.copy(c); }
-          brake.push(mm);
-        } else if (lit) {
-          head.push(mm);
-        }
-      }
-    });
-    // Per-car rears first: the author's own lenses (bmv extraction).
-    // NOTE: id here is the model cache key (`bmv|1`) — strip the scale.
-    if (!brake.length) buildTailLamps(String(id).split('|')[0], root, brake);
-    if (!brake.length || !head.length) {
-      // generically-named models (Object_*) slip past the name pass — do a
-      // positional pass: small lampy meshes past either bumper are lights.
-      // Root is normalized but not yet parented, so world pos == model
-      // space with the nose at +Z. A white rear bar (DRL-style shared lens)
-      // gets a red CLONE so the front can stay white.
-      root.updateMatrixWorld(true);
-      // NOTE: mesh origins all sit at the model root (transforms are baked
-      // into the geometry), so lamps are located by bbox CENTER, not origin.
-      const bb = new THREE.Box3(), sz = new THREE.Vector3(), bc = new THREE.Vector3();
-      const use = new Map(); // mm -> {f, r, rear: [{o, i}]}
-      root.traverse((o) => {
-        if (!o.isMesh) return;
-        if (o.userData && o.userData.isTailLamp) return;
-        bb.setFromObject(o);
-        bb.getCenter(bc);
-        bb.getSize(sz);
-        // full-width light bars run ~20u — keep the gates wider than them
-        // but tighter than glass/bumpers; wheels fail the name test below.
-        // Lamps live ON the bumper faces: 18u (not 11) so boot/spoiler/
-        // fender parts halfway down the car can't file as lamps.
-        if (Math.abs(bc.z) < 18 || Math.abs(bc.x) > 20) return;
-        if (Math.max(sz.x, sz.y, sz.z) > 22) return;
-        const mt = o.material;
-        const ms = Array.isArray(mt) ? mt : (mt ? [mt] : []);
-        ms.forEach((mm, i) => {
-          if (!mm || !mm.emissive || mm.userData.chevelleGlass) return;
-          if (mm.metalness > 0.6) return; // chrome/exhaust, not a lamp
-          // Cabin glass is transparent + smooth but NOT a lamp: the rear
-          // window was being forced red + filed as a brake light, so the
-          // whole cabin glowed red. Skip plain glass panes — but keep
-          // actual lamp lenses (their names say light/lamp/tail/head/brake,
-          // e.g. taillights_glass).
-          const gnm = ((mm.name || '') + ' ' + (o.name || '')).toLowerCase();
-          const isGlass = /glass|windscreen|windshield|window/.test(gnm);
-          const isLens = /light|lamp|tail|head|brake|indicator/.test(gnm);
-          if (isGlass && !isLens) return;
-          // Wheels are parked past both bumpers and tiny enough to pass the
-          // gates — but calipers/rim decals are transparent/smooth, so they
-          // passed the lampy test and glowed red as "brake lights" (pink
-          // speckle on all four wheels). Real lamp names never contain
-          // these; real brake lamps ("..._Brake_lamp") don't match either.
-          // (Bare /rim/ would also hit "trim"/"primary", so anchor it.)
-          if (/tire|tyre|wheel|rim_|_rim|rimb|calip|rotor|disc|hub|spoke|lug/.test(gnm)) return;
-          // A lamp must present lamp evidence: a lampy MATERIAL name or its
-          // own emissive. Mesh names carry assembly paths (bumper light
-          // MOUNTS are named ..._M_Light_...), so mesh names alone prove
-          // nothing — and the old transparent/smooth-only heuristic filed
-          // every small smooth rear part (bumper trim, diffuser, badges,
-          // exhaust surrounds) as a lamp, so the whole rear bumper glowed
-          // red. Material names don't lie: lenses say lens.
-          const matNm = (mm.name || '').toLowerCase();
-          const isLensMat = /light|lamp|tail|head|brake|indicator|lens|optic/.test(matNm);
-          const hasGlow = mm.emissive.r > 0.01 || mm.emissive.g > 0.01 || mm.emissive.b > 0.01;
-          if (!isLensMat && !hasGlow) return;
-          // Exhaust tips sit on the bumper face and are small: exclude by
-          // name so hot exhausts never read as brake lights.
-          if (/exhaust|muffler|tailpipe|downpipe/.test(gnm)) return;
-          let u = use.get(mm);
-          if (!u) { u = { f: false, r: false, rear: [] }; use.set(mm, u); }
-          if (bc.z < 0) { u.r = true; u.rear.push({ o, i }); } else u.f = true;
-        });
-      });
-      const forceRed = (mm) => {
-        const e = mm.emissive;
-        if (!(e.r > 0.5 && e.r > e.g && e.r > e.b)) e.setHex(0xff2222);
-      };
-      for (const [mm, u] of use) {
-        // Rear meshes ALWAYS get their own red clone — the original material
-        // is never mutated. The old code forceRed()ed shared materials, so a
-        // lens cover sharing its material with cabin glass (GLASS_V2 on both
-        // the taillight cover and the windscreen) painted the whole cabin red.
-        if (u.r) {
-          for (const { o, i } of u.rear) {
-            const cl = mm.clone();
-            forceRed(cl);
-            if (Array.isArray(o.material)) { const a = o.material.slice(); a[i] = cl; o.material = a; }
-            else o.material = cl;
-            if (!brake.includes(cl)) brake.push(cl);
-          }
-        }
-        if (u.f && !head.includes(mm)) {
-          head.push(mm);
-        }
-      }
-    }
-    // Nothing passed as brake evidence (generic names, no emissive — the
-    // Fox lenses): clone the flat tail-face trim films instead. Real lens
-    // geometry only, still no authored boxes.
-    if (!brake.length) cloneTailTrimAsBrake(root, brake);
-    carLightMats.set(id, { brake, head });
-  }
-  // Last-resort tail trim: flat unmapped dark/grey plastic films ON the
-  // tail face (Fox tri-bar lenses have generic names and no emissive, so
-  // every evidence pass misses them). Raw-frame thin/flat/rear/small gate;
-  // new clones are assigned onto the SAME body mesh (never new geometry in
-  // drive space — authored boxes placed there rendered floating off the car).
-  // Only runs when nothing else found brake evidence, so cars with real
-  // lens materials are untouched.
-  const _trimExcludeRe = /glass|window|windscreen|windshield|wheel|tyre|tire|rim|calip|rotor|disc|hub|spoke|lug|wing|spoiler|exhaust|muffler|tailpipe|mirror|plate|badge|decal/i;
-  function cloneTailTrimAsBrake(root, brake) {
-    try {
-      const k = root.scale.x || 1, oz = root.position.z;
-      root.updateMatrixWorld(true);
-      const wb = new THREE.Box3().setFromObject(root);
-      if (wb.isEmpty() || !isFinite(wb.min.z)) return;
-      const rawMinZ = (wb.min.z - oz) / k;
-      const v = new THREE.Vector3();
-      root.traverse((o) => {
-        if (!o.isMesh) return;
-        if (o.userData && o.userData.isTailLamp) return;
-        const g = o.geometry;
-        if (!g || !g.attributes.position) return;
-        if (!g.boundingBox) g.computeBoundingBox();
-        // body meshes sit identity post-bake: mesh matrix == raw frame.
-        // (Rigged wheels don't: they're name-excluded below regardless.)
-        const rb = g.boundingBox.clone().applyMatrix4(o.matrix);
-        if (rb.isEmpty()) return;
-        rb.getCenter(v);
-        if (v.z > rawMinZ + 2.0) return; // on the tail face only
-        const s = new THREE.Vector3(); rb.getSize(s);
-        if (s.z > 0.7 || s.x > 6.5 || s.x < 0.1) return; // flat film, not a panel
-        if (v.y > 4.2) return; // tail band, not roof wing
-        const mt = o.material;
-        const ms = Array.isArray(mt) ? mt : (mt ? [mt] : []);
-        ms.forEach((mm, i) => {
-          if (!mm || !mm.emissive || !mm.color) return;
-          if (mm.transparent || mm.map) return;
-          if (mm.metalness > 0.6) return;
-          const gnm = ((mm.name || '') + ' ' + (o.name || '')).toLowerCase();
-          if (_trimExcludeRe.test(gnm)) return;
-          const c = mm.color;
-          if (Math.max(c.r, c.g, c.b) > 0.88) return; // no white/chrome paint
-          if (!(c.r + 0.05 >= c.g && c.r + 0.05 >= c.b)) return; // red-ish or neutral
-          const cl = mm.clone();
-          const e = cl.emissive;
-          if (!(e.r > 0.5 && e.r > e.g && e.r > e.b)) e.setHex(0xff2222);
-          if (Array.isArray(o.material)) { const a = o.material.slice(); a[i] = cl; o.material = a; }
-          else o.material = cl;
-          if (!brake.includes(cl)) brake.push(cl);
-        });
-      });
-    } catch {}
+  function collectCarLights(key,root){
+    const rig=installVehicleLamps(THREE,root.userData.sidewaysCar,root);
+    setLampState(rig,drivingLights()?light.head/2000:0,false,light);
+    carLightMats.set(key,rig);
   }
   // Aligned modular wheels share a measured hub across all primitives.
   // Only untagged legacy builds need the PCA fallback.
@@ -4870,8 +4735,25 @@ export async function createView3D(opts) {
        st.add(ax); ax.add(sp);
        drive.add(st);
        drive.updateMatrixWorld(true);
-       for (const mesh of list) sp.attach(mesh); // keeps each mesh exactly where it was
-        return { st, sp, r: Math.max(0.5, rad * drive.scale.x), base: hub.clone(), sus: 0 };
+       // Calipers follow suspension, steering and camber but stay fixed
+       // relative to the upright. Rim, tire and disc share one roll pivot.
+       for (const mesh of list) (mesh.userData.caliper ? ax : sp).attach(mesh);
+       // Reduce the actual tire to its rolling cross-section, in axle
+       // space. Keep the outer tread at each lateral position. This makes
+       // support independent of which polygon happens to be down this frame.
+       const tread=new Map(),pt=new THREE.Vector3();
+       for (const m of sp.children) {
+         if (!m.userData.tire) continue;
+         m.updateMatrix();
+         const p=m.geometry.attributes.position;
+         for (let i=0;i<p.count;i++) {
+           pt.fromBufferAttribute(p,i).applyMatrix4(m.matrix);
+           const bin=Math.round(256*pt.x/rad),r=Math.hypot(pt.y,pt.z);
+           if (r>(tread.get(bin)?.r||0)) tread.set(bin,{x:pt.x,r});
+         }
+       }
+       return {st,sp,r:Math.max(.5,rad*drive.scale.x),base:hub.clone(),sus:0,
+         tread:[...tread.values()]};
      };
       // pre: builder-assigned corners (all 3 owner cars: name/position based).
       // else: name patterns + one-piece rear split (legacy Levin path).
@@ -4948,7 +4830,8 @@ export async function createView3D(opts) {
       // disc or multi-mesh corner can't inflate the radius.
       let radSum = 0, radN = 0;
       for (const m of meshes) {
-        _seatBox.setFromObject(m);
+        if(m.userData.wheelAlignment && !m.userData.tire)continue;
+        _seatBox.setFromObject(m,true);
         if (_seatBox.isEmpty()) continue;
         // world corners -> carGroup space (== world now, group at origin)
         let lo = Infinity, hi = -Infinity;
@@ -4969,7 +4852,9 @@ export async function createView3D(opts) {
       // Shift the drive so the lowest tire vertex sits at y=0 (carGroup
       // origin = the physics ground contact after draw() places the group
       // at sm.h). drive.position is in carGroup units (no group scale).
-      drive.position.y -= minY;
+      // Catalog wheels are already seated on their full rolling envelope.
+      // Re-seating on a rotated AABB buries the inside edge at high camber.
+      if(!meshes.some(m=>m.userData.tire))drive.position.y -= minY;
       carGroup.updateMatrixWorld(true);
       // Radius: prefer the rig radii (axle-plane discs, immune to
       // camber/brake-disc outliers); else the bbox average above.
@@ -5020,14 +4905,7 @@ export async function createView3D(opts) {
     } catch {}
     return 0;
   }
-  async function ensureCarRaw(def) {
-    let raw = carRaw.get(def.id);
-    if (raw) return raw;
-    // Default scene is the clean stock model; optional parts are in scene two.
-    raw = await carLoader.loadAsync(modularAssetURL(def.id));
-    carRaw.set(def.id, raw);
-    return raw;
-  }
+  const ensureCarRaw=def=>loadVehicle(carLoader,def.id);
   // Bake every authoring transform (Blender Z-up roots, cm scales, the BMV's
   // non-uniform root scale) into the geometry, then work in clean uniform
   // drive-local space. Must run BEFORE any bbox/PCA measurement.
@@ -5053,56 +4931,21 @@ export async function createView3D(opts) {
     });
     carClone.updateMatrixWorld(true);
   }
-  const WHEEL_RE = /wheel(?!house)|FLW|FRW|RLW|RRW/i;
-  const CORNER_RE = { FL: /FLW|FRONT.?LEFT/i, FR: /FRW|FRONT.?RIGHT/i, RL: /RLW|REAR.?LEFT/i, RR: /RRW|REAR.?RIGHT/i };
-  // Split the wheel meshes into 4 corners. Name-tagged meshes (Fard FLW001..,
-  // BMV FLW_1..) group by tag; untagged ones (Cheby ChCh_wheel*) are assigned
-  // by position: front = larger z (all three cars are nose +Z), L = x >= 0.
   function findWheelsGeneric(drive) {
-    const tagged = { FL: [], FR: [], RL: [], RR: [] };
-    const untagged = [];
-    const bb = new THREE.Box3(), bc = new THREE.Vector3();
-    drive.traverse((o) => {
-      if (!o.isMesh || !WHEEL_RE.test(o.name || '')) return;
-      // Geometry center, NOT object position: bakeAuthoring resets every
-      // mesh transform to identity (vertices carry the placement), so
-      // getWorldPosition reports the same point for all four wheels.
-      bb.setFromObject(o);
-      if (bb.isEmpty()) return;
-      bb.getCenter(bc);
-      const m = { o, x: bc.x, z: bc.z };
-      let tag = null;
-      for (const k of ['FL', 'FR', 'RL', 'RR']) {
-        if (CORNER_RE[k].test(o.name || '')) { tag = k; break; }
-      }
-      if (tag) tagged[tag].push(m);
-      else untagged.push(m);
+    const groups = {fl: [], fr: [], rl: [], rr: []};
+    drive.traverse(mesh => {
+      const corner = mesh.userData.wheelAlignment?.corner;
+      if (mesh.isMesh && corner) groups[corner.toLowerCase()].push(mesh);
     });
-    const groups = { FL: tagged.FL, FR: tagged.FR, RL: tagged.RL, RR: tagged.RR };
-    if (untagged.length) {
-      const zs = untagged.map((m) => m.z).sort((a, b) => a - b);
-      const zMed = (zs[(zs.length - 1) >> 1] + zs[zs.length >> 1]) / 2;
-      for (const m of untagged) {
-        const front = m.z > zMed, left = m.x >= 0;
-        groups[front ? (left ? 'FL' : 'FR') : (left ? 'RL' : 'RR')].push(m);
-      }
-    }
-    for (const k of ['FL', 'FR', 'RL', 'RR']) {
-      if (!groups[k].length) return null;
-    }
-    const pick = (k) => groups[k].map((m) => m.o);
-    const one = (k) => { const a = pick(k); return a.length > 1 ? a : a[0]; };
-    return { fl: one('FL'), fr: one('FR'), rl: one('RL'), rr: one('RR') };
+    if (Object.values(groups).some(group => !group.length)) throw Error('Incomplete wheel rig');
+    return groups;
   }
-  // Generic 5-part owner car: clone, bake, rig wheels, normalize to CAR_LEN.
-  // Levin mod nodes don't exist in these files, so the mount call no-ops and
-  // just keeps the equipped-state pipeline intact.
   function buildGenericCar(raw) {
     const carClone = raw.clone(true);
     const drive = new THREE.Group();
     drive.add(carClone);
     bakeAuthoring(carClone);
-    if(raw.userData.sidewaysCar==='cheby')splitChevelleGlass(carClone);
+
     const refs = raw.userData.sidewaysCatalog === 2 ? {} : mountLevinMods(carClone, levinState(), raw); // no nodes -> {}
     drive.userData.levinMods = refs;
     drive.userData.sidewaysCar=raw.userData.sidewaysCar;
@@ -5123,6 +4966,7 @@ export async function createView3D(opts) {
       }
       if (!isFinite(groundY)) groundY = undefined;
     }
+    if(raw.userData.sidewaysCatalog===2)groundY=0;
     return { drive, refs, yaw: 0, wheels, groundY };
   }
   let modularRequest = 0;
@@ -5130,7 +4974,6 @@ export async function createView3D(opts) {
     const request = ++modularRequest;
     const def = CARS.find((c) => c.id === id) || CARS[0];
     modelFlip = 1;
-    bmvRetry = 0;
     const choices = loadModularChoices(def.id);
     const ck = def.id + '|' + trackCarScale + '|player|' + modularSelectionKey(choices);
     if (model && modelId === ck) { setMods(pendingMods); if (metricTrack) pushWheelRadiusToPhysics(model); return modelId; }
@@ -5148,6 +4991,7 @@ export async function createView3D(opts) {
     }
     try {
       const raw = await ensureCarRaw(def);
+      if(choices.wheels && choices.wheels!=='stock')await loadWheelSets(carLoader);
       if (request !== modularRequest) return modelId;
       if (carCache.has(ck)) return modelId; // raced: another call won
       const { drive, yaw, wheels, groundY } = buildGenericCar(assembleSidewaysCar(raw, choices));
@@ -5169,35 +5013,45 @@ export async function createView3D(opts) {
         carGroup.add(model);
         fallback.visible = false;
       } else setMods(pendingMods);
-      // Limit memory to one player variant per car; ghost caches untouched.
+      // Limit memory to the current player model; ghost caches untouched.
       for (const [k, oldDrive] of carCache) {
-        if (k !== ck && k.startsWith(def.id + '|') && k.includes('|player|') && oldDrive !== model) {
-          carCache.delete(k); carLightMats.delete(k);
+        if (k !== ck && k.includes('|player|') && oldDrive !== model) {
+          carCache.delete(k); releaseVehicleLights(k);
           const geometries = new Set();
           oldDrive.traverse(o => { if (o.isMesh && o.geometry) geometries.add(o.geometry); });
           geometries.forEach(g => g.dispose());
         }
       }
     } catch (e) {
-      console.warn('[3d] car model failed, keeping current', def.id, e);
-      if (!model && opts.onFail) opts.onFail(e);
+      if(request!==modularRequest)return modelId;
+      console.error('[3d] car model failed',def.id,e);
+      throw Error('Could not fit '+def.name+'. Retry the drive from the garage.');
     }
     return modelId;
   }
 
-  // blob shadow (no shadow maps: cheap + always 60fps)
+  // Baked footprint and four contact lobes, on a small grid that follows
+  // bank and grade. One unlit draw even with shadow maps disabled.
   const blobTex = (() => {
-    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
-    const c = cv.getContext('2d');
-    const g = c.createRadialGradient(64, 64, 8, 64, 64, 62);
-    g.addColorStop(0, 'rgba(0,0,0,0.62)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    c.fillStyle = g; c.fillRect(0, 0, 128, 128);
-    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+    const cv=document.createElement('canvas'); cv.width=128; cv.height=256;
+    const c=cv.getContext('2d');
+    function patch(x,y,w,h,alpha){
+      c.save(); c.translate(x,y); c.scale(w,h);
+      const g=c.createRadialGradient(0,0,.15,0,0,1);
+      g.addColorStop(0,`rgba(0,0,0,${alpha})`);
+      g.addColorStop(.62,`rgba(0,0,0,${alpha*.76})`);
+      g.addColorStop(1,'rgba(0,0,0,0)');
+      c.fillStyle=g;c.fillRect(-1,-1,2,2);c.restore();
+    }
+    for(const y of [78,128,178])patch(64,y,60,76,.69);
+    for(const x of [30,98])for(const y of [65,191])patch(x,y,21,31,.79);
+    return new THREE.CanvasTexture(cv);
   })();
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(40, 40),
-    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
-  blob.rotation.x = -Math.PI / 2;
-  blob.position.y = 0.12;
+  const blob=new THREE.Mesh(new THREE.PlaneGeometry(1,1,2,4),
+    new THREE.MeshBasicMaterial({map:blobTex,transparent:true,depthWrite:false,
+      polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
+  blob.rotation.x=-Math.PI/2;
+  blob.frustumCulled=false;
   scene.add(blob);
 
   // ---- tire marks: ONE draw call, per-vertex alpha pool ----
@@ -5265,6 +5119,7 @@ export async function createView3D(opts) {
     smokePool.push(sp);
   }
   let smokeCursor = 0;
+  const smokeSight=new THREE.Vector3(), puffOffset=new THREE.Vector3();
   // Moving contact sparks: each embers has its own velocity, gravity, surface
   // hit, bounce, and fade. A small light pool gives the burst a real local
   // warm wash without allocating a shadowed light per particle.
@@ -5479,10 +5334,9 @@ export async function createView3D(opts) {
     if (q === 'med') return mobile ? 1 : 1.2;
     return mobile ? 1.2 : 1.5;
   }
-  // Absolute-megapixel budget for the tier-cap guard: High desktop has the
-  // headroom (discrete GPUs laugh at 1080p), everything else stays lean.
+  // Bound fill cost even on high-DPI displays.
   function maxMPFor(q, mobile) {
-    return (q === 'high' && !mobile) ? 6.0 : 2.4;
+    return q==='low' ? .85 : q==='med' ? 1.6 : mobile ? 1.8 : 3.2;
   }
   function currentMobile() {
     // Same rule as the garage touch UI (main.js coarsePointer): touch-only
@@ -5494,17 +5348,24 @@ export async function createView3D(opts) {
   }
   // quality hoisted here so resize() (called immediately below) never hits
   // the let-TDZ; setQuality further down assigns to this same binding.
-  let quality = 'high', suspended=false;
+  let quality = opts.quality || 'med', suspended=false;
+  // Keep HUD and camera coordinates at full CSS resolution. Only reduce
+  // the 3D framebuffer if Auto already exhausted the quality tiers.
+  let renderScale=1;
+  function setRenderScale(value) {
+    if (captureSize || suspended || renderScale===value) return;
+    renderScale=value;
+    resize();
+    resetFrameCheck();
+  }
   function resize() {
     if(suspended)return;
     const w = captureSize?.w || canvas.clientWidth || window.innerWidth;
     const h = captureSize?.h || canvas.clientHeight || window.innerHeight;
     // absolute megapixel guard on top of the tier cap: a huge canvas (4K, or
     // dpr-3 emulation) melts even strong GPUs — fitPixelRatioCap holds it.
-    // High desktop gets a roomier 6MP budget so the 1.5 tier cap actually
-    // survives 1080p (2.07MP * 1.5^2 = 4.7MP used to clamp back to ~1.24).
     const mobile0 = currentMobile();
-    const pr = captureSize ? 1 : fitPixelRatioCap(Math.min(window.devicePixelRatio || 1, prCapFor(quality, mobile0)), maxMPFor(quality, mobile0));
+    const pr = captureSize ? 1 : renderScale * fitPixelRatioCap(Math.min(window.devicePixelRatio || 1, prCapFor(quality, mobile0)), maxMPFor(quality, mobile0));
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
     if (composer) {
@@ -5522,32 +5383,70 @@ export async function createView3D(opts) {
   const GradeShader = {
     uniforms: {
       tDiffuse: { value: null },
-      uVig: { value: 0.32 },
-      uSat: { value: 1.08 },
+      uVig: { value: 0.38 },
+      uSat: { value: 1.13 },
       uCon: { value: 1.06 },
+      uTexel: { value: new THREE.Vector2() },
       uBlur: { value: 0 },
+      uPrevClip:{value:new THREE.Matrix4()},uCar:{value:new THREE.Matrix4()},
+      uExtent:{value:new THREE.Vector3()},tDepth:{value:null},uSamples:{value:6},
       uAspect: { value: 1 },
     },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: [
       'uniform sampler2D tDiffuse;',
+      'uniform vec2 uTexel;',
       'uniform float uVig; uniform float uSat; uniform float uCon; uniform float uBlur; uniform float uAspect;',
+      `uniform mat4 uPrevClip,uCar;
+      uniform sampler2D tDepth;
+      uniform vec3 uExtent;
+      uniform int uSamples;
+      // Reproject visible surfaces through the previous camera. Foreground
+      // asphalt has larger screen velocity than distant trees. Reject taps
+      // across depth discontinuities and protect the moving car in local space.
+      vec3 motion(vec2 uv,vec3 color) {
+        if(uBlur<.001)return color;
+        float depth=texture2D(tDepth,uv).x;
+        vec4 here=vec4(uv,depth,1.)*2.-1.;
+        vec4 body=uCar*here;
+        vec3 p=body.xyz/(max(body.w,1e-7)*uExtent);
+        if(p.y>-.05 && p.y<1. && abs(p.x)<1. && abs(p.z)<1.)return color;
+        vec4 prev=uPrevClip*here;
+        if(prev.w<1e-4)return color;
+        vec2 flow=(prev.xy/prev.w-here.xy)*.5*uBlur;
+        float span=length(flow/uTexel);
+        if(span<.8)return color;
+        flow*=min(1.,min(4.*float(uSamples),.036/uTexel.y)/span);
+        float weight=1.;
+        for(int i=0;i<8;i++){
+          if(i>=uSamples)break;
+          float t=(float(i)+.5)/float(uSamples)-.5;
+          vec2 q=uv+t*flow;
+          float delta=abs(texture2D(tDepth,q).x-depth);
+          float k=(1.-1.1*abs(t))*(1.-smoothstep(.055,.23,delta/max(.000001,1.-depth)));
+          color+=texture2D(tDiffuse,q).rgb*k;
+          weight+=k;
+        }
+        return color/weight;
+      }`,
       'varying vec2 vUv;',
       'void main(){',
       '  vec2 dir = vUv - vec2(0.5);',
-      '  dir.x *= uAspect;',
+      '  dir.x *= uAspect / 1.6;',
       '  float d = length(dir);',
-      '  vec3 c = vec3(0.0);',
-      '  float b = uBlur * 0.035 * (0.35 + d);',
-      '  c += texture2D(tDiffuse, vUv - dir * b * 0.7).rgb * 0.16;',
-      '  c += texture2D(tDiffuse, vUv - dir * b * 0.4).rgb * 0.20;',
-      '  c += texture2D(tDiffuse, vUv).rgb * 0.28;',
-      '  c += texture2D(tDiffuse, vUv + dir * b * 0.4).rgb * 0.20;',
-      '  c += texture2D(tDiffuse, vUv + dir * b * 0.7).rgb * 0.16;',
+      '  vec3 c = texture2D(tDiffuse,vUv).rgb;',
+      '  c = motion(vUv,c);',
+      '  if(uSamples==4){ gl_FragColor=vec4(c,1.);return; }',
       '  float l = dot(c, vec3(0.299, 0.587, 0.114));',
-      '  c = mix(vec3(l), c, uSat);',
+      // Limit local contrast at silhouettes to avoid bright edge halos.
+      '  vec2 dx=vec2(uTexel.x,0.), dy=vec2(0.,uTexel.y);',
+      '  vec3 nearby=texture2D(tDiffuse,vUv-dx).rgb+texture2D(tDiffuse,vUv+dx).rgb',
+      '    +texture2D(tDiffuse,vUv-dy).rgb+texture2D(tDiffuse,vUv+dy).rgb;',
+      '  float soft=dot(nearby,vec3(.299,.587,.114))*.25;',
+      '  float detail=clamp(.54*(l-soft)/max(.04,l),-.14,.20);',
+      '  c = max(vec3(0.),mix(vec3(l),c,uSat))*(1.+detail);',
       '  c *= mix(1.0, uCon, smoothstep(.03, .8, l));',
-      '  c *= 1.0 - uVig * smoothstep(0.35, 1.05, d);',
+      '  c *= 1.0 - uVig * smoothstep(0.22, .87, d);',
       '  gl_FragColor = vec4(c, 1.0);',
       '}',
     ].join('\n'),
@@ -5564,14 +5463,13 @@ export async function createView3D(opts) {
     new THREE.Vector2(canvas.clientWidth || 800, canvas.clientHeight || 600),
     0.35, 0.5, 1.6 // strength, radius, threshold (true emissives/glints only — sun-lit white paint peaks ~1.5, so 1.0 bloomed the whole fence)
   );
-  bloomPass.strength = light.bloom * (weatherMode === 'storm' ? 1.6 : (weatherMode === 'rain' ? 1.4 : 1));
-  bloomPass.threshold = Math.max(1.3, light.bloomT - (weatherMode === 'storm' ? 0.18 : (weatherMode === 'rain' ? 0.10 : 0)));
+  bloomPass.strength = light.bloom * (isNight ? 1 : .36) * (weatherMode === 'storm' ? 1.6 : (weatherMode === 'rain' ? 1.4 : 1));
+  bloomPass.threshold = Math.max(1.3, (isNight ? 1 : 1.42)*light.bloomT - (weatherMode === 'storm' ? 0.18 : (weatherMode === 'rain' ? 0.10 : 0)));
   bloomPass.radius = weatherMode === 'storm' ? 0.92 : (weatherMode === 'rain' ? 0.82 : 0.5);
   const gradePass = new ShaderPass(GradeShader);
   const actionCameraPass = new ShaderPass(ActionCameraShader);
   const lensWind = new THREE.Vector3(), lensOrientation = new THREE.Quaternion();
-  actionCameraPass.uniforms.uInvVP.value = new THREE.Matrix4();
-  actionCameraPass.uniforms.uPrevVP.value = new THREE.Matrix4();
+  const inverseVP = new THREE.Matrix4();
   actionCameraPass.uniforms.uLensFlow.value = new THREE.Vector2(0,-1);
   actionCameraPass.enabled = false;
   const outPass = new OutputPass();
@@ -5632,6 +5530,12 @@ export async function createView3D(opts) {
   });
   // volumetric sun/moon shafts: same shadow frustum that follows the car,
   // marched before bloom so shafts bloom like real air. High tier only.
+  // Dry midday needs no participating mist. Skip both the shadow-depth
+  // prepass and the fullscreen ray march on the most common driving setup.
+  function shaftsVisible(){
+    return quality==='high' && weatherMode!=='storm' &&
+      (weatherMode!=='clear'||timeOfDayPreset==='dawn'||timeOfDayPreset==='sunset');
+  }
   const godTargets = makeGodraysTargets();
   const godPass = new ShaderPass(GodraysShader);
   godPass.enabled = false;
@@ -5654,14 +5558,14 @@ export async function createView3D(opts) {
   //  Med:  composer minus SMAA, no shadows, PR<=1.25, 4 spots.
   //  High: composer, 4x MSAA on the composer targets + SMAA desktop-only,
   //        2048 shadows, PR<=1.5, 6 spots.
-  //        Grade radial-blur only on High.
+  // Depth-aware blur runs in the grading pass, with fewer taps on Low.
   function setQuality(q) {
     resetFrameCheck();
     quality = (q === 'low' || q === 'med') ? q : 'high';
     applyRainQuality();
     const mobile = currentMobile();
     // absolute megapixel guard on top of the tier cap (see resize()).
-    const pr = captureSize ? 1 : fitPixelRatioCap(Math.min(window.devicePixelRatio || 1, prCapFor(quality, mobile)), maxMPFor(quality, mobile));
+    const pr = captureSize ? 1 : renderScale * fitPixelRatioCap(Math.min(window.devicePixelRatio || 1, prCapFor(quality, mobile)), maxMPFor(quality, mobile));
     renderer.setPixelRatio(pr);
     if (captureSize) renderer.setSize(captureSize.w, captureSize.h, false);
     composer.setPixelRatio(pr);
@@ -5670,13 +5574,13 @@ export async function createView3D(opts) {
     // doubles their draws) and on the 46MB race mesh. Med keeps bloom/
     // grade without the depth pass; Low is direct render.
     sun.castShadow = quality === 'high' && (!isNight || !!light.shadows);
-    const sh = quality === 'high' && !mobile ? 4096 : quality === 'high' ? 2048 : 1024;
+    const sh = quality === 'high' && !mobile ? 2048 : 1024;
     if (sun.shadow.mapSize.x !== sh) {
       sun.shadow.mapSize.set(sh, sh);
       if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     }
     bloomPass.enabled = quality !== 'low';
-    godPass.enabled = quality === 'high' && weatherMode !== 'storm';
+    godPass.enabled = shaftsVisible();
     smaaPass.enabled = quality === 'high' && !mobile;
     gradePass.enabled = quality !== 'low';
     actionCameraPass.enabled = lensActive();
@@ -5693,7 +5597,7 @@ export async function createView3D(opts) {
   // failure). Foliage is NOT preloaded here — plantFoliage fetches only the
   // models each track's mix actually picks, on demand. Preloading all 9
   // (~10MB) up front stalled every drive for trees the track may not use.
-  try { await setCarModel(opts.car || 'cheby'); } catch {}
+  try { await setCarModel(opts.car || 'ae86'); } catch {}
 
   return {
     get modelReady() { return !!model; },
@@ -5734,7 +5638,7 @@ export async function createView3D(opts) {
         return out;
       },
       heightAt, sampleH, sampleGround, sampleMesh: (x, z) => meshGroundH(x, z),
-      rideInfo: () => ({ meshes: rideMeshes.length, pending: ridePending.length, ready: rideReady }),
+      rideInfo: () => ({ meshes: rideMeshes.length, pending: 0, ready: rideReady }),
       runHeightAudit: (game, opts) => runHeightAudit(game, opts),
       showHeightAudit: (game, opts) => showHeightAudit(game, opts),
       startHeightLog: () => { heightLog.on = true; heightLog.n = 0; heightLog.sum = 0; heightLog.min = 1e9; heightLog.max = -1e9; heightLog.minAt = null; heightLog.maxAt = null; heightLog.samples = []; return true; },
@@ -5852,7 +5756,10 @@ export async function createView3D(opts) {
         return out.slice(0, 40);
       } },
     setZoom(z) { if (Number.isFinite(z)) lastZoom = z; },
-    setRide(v) { if (Number.isFinite(v)) RIDE = v; return RIDE; },
+    setRide(cm) {
+      if (Number.isFinite(cm)) RIDE=THREE.MathUtils.clamp(cm,-5,2)*.01*CAM_S;
+      return RIDE;
+    },
     lookState: () => ({ yaw: +freeLook.yaw.toFixed(3), pitch: +freeLook.pitch.toFixed(3), drag: !!freeLook.drag }),
     swLampStats: () => {      // debug: prove the SW rig lights the owner's lenses, adds zero poles
       let halos = 0, spots = 0, masts = 0, bulbs = 0;
@@ -6003,7 +5910,7 @@ export async function createView3D(opts) {
       smokeCursor=0; sparkCursor=0;
     },
     trailerRenderState: () => ({lens: lensActive(), post: !directRendering, quality, width: canvas.width, height: canvas.height}),
-    setQuality,
+    setQuality, setRenderScale,
     setNight, setTimeOfDay, setWeather,
     getWeather: () => ({ mode: weatherMode, wetness: weatherProfile(weatherMode).wetness }),
     setLight, setLights, getLights, resetLights,
@@ -6024,9 +5931,9 @@ export async function createView3D(opts) {
           const ms = Array.isArray(o.material) ? o.material : [o.material];
           for (const m of ms) if (set.has(m)) { n++; if (names.length < 20) names.push(o.name || (o.geometry && o.geometry.type === 'BoxGeometry' ? '(box)' : '(lens)')); break; }
         });
-        // world boxes of just the box-built tail lamps + the whole model
+        // World bounds of the fitted rear surfaces and the whole model
         model.traverse((o) => {
-          if (!o.isMesh || !o.userData.isTailLamp || !o.geometry || o.geometry.type !== 'BoxGeometry') return;
+          if (!o.isMesh || !o.userData.isTailLamp || !o.geometry) return;
           bb.setFromObject(o);
           if (!bb.isEmpty()) boxes.push({ min: bb.min.toArray().map((v) => +v.toFixed(2)), max: bb.max.toArray().map((v) => +v.toFixed(2)) });
         });
@@ -6158,6 +6065,7 @@ export async function createView3D(opts) {
       } catch {}
       try { rainVolumePass && rainVolumePass.dispose(); composer && composer.dispose(); } catch {}
       for (const {mesh} of rainDecks) { mesh.geometry.dispose(); mesh.material.dispose(); }
+      for(const key of carLightMats.keys())releaseVehicleLights(key);
       releaseRaceLampFaces(); rainSurface.dispose(); dustTex.dispose();
       sceneFrame.dispose(); godTargets.depth.dispose(); godTargets.light.dispose();
       roadMirror.geometry.dispose(); roadMirror.dispose();
@@ -6183,24 +6091,13 @@ export async function createView3D(opts) {
       const rc = replay?.pose || sampleRenderPose(game.prevPose,game.renderPose||captureRenderPose(car),game.acc,CAM_S);
       const px=rc.xPos,py=rc.yPos,pa=rc.angle,pd=rc.driftAngle;
 
-      // Ride height: EXACT mesh first (BVH), field fallback. The blended
-      // heightfield smears curbs/decals over ~30wu of blur, so the car
-      // floats on paint in some spots — raycast triangles never lie.
-      // Temporally smoothed (snap on teleports/track changes) BEFORE the
-      // cameras so chase/hood ride on the same stable height as the car.
       // Driving logger (height audit): records field-vs-mesh error on the
       // actual racing line — see debug.startHeightLog/stopHeightLog.
-      const _fH = (x, z) => {
-        try {
-          const m = meshGroundH(x, z);
-          if (Number.isFinite(m)) return m;
-        } catch {}
-        return sampleH(x, z, game);
-      };
+      const _fH = (x,z) => sampleH(x,z,game);
       const hT = _fH(rc.xPos, rc.yPos);
       try {
         if (heightLog.on && Number.isFinite(hT)) {
-          const fH = sampleH(rc.xPos, rc.yPos, game);
+          const fH = fieldGroundH(rc.xPos, rc.yPos, game);
           if (Number.isFinite(fH) && Number.isFinite(hT)) {
             heightLog.n++;
             const e = fH - hT;
@@ -6224,14 +6121,16 @@ export async function createView3D(opts) {
       }
       sm.h=pose?pose.height:hT;
       sm.hInit=true;
-      carGroup.position.set(px,sm.h+RIDE,py);
+      carGroup.position.set(px,sm.h,py);
       carGroup.rotation.set(-pitch,Math.PI-phi,-roll,'YXZ');
+      carGroup.translateY(RIDE);
       if(replay) applyTrailerCamera(replay.camera);
       else {
         if(trailerFrameSink && (cameraControl.mode!=='chase'||viewMode!=='chase')) setViewMode('chase');
         frameRig(rc, game);
       }
       if(localBatches.length)cullLocal(camP.position);
+      cullForest();
       // Wheels: fronts steer with the sim's real wheel angle (+ = right, which
       // is -Y with the nose on +Z); all wheels roll about their own cambered
       // axle with ground speed. Rears light up with the traction circle
@@ -6243,51 +6142,72 @@ export async function createView3D(opts) {
         if (wh) {
           const dtw = Math.min(frameDt, 0.1);
           const vF = rc.speed * 60 * (metricTrack ? CAM_S / 8 : 1); // wu/s along the nose
-          const ws = car.isHandbraking ? 0 : (car.wheelSpin || 0);
-          let wR = (vF / wh.rl.r) * (1 + 1.5 * ws) + 24 * ws * (car._thr || 0);
-          if (car.isHandbraking && Math.abs(vF) > 8) wR = 0;
+          // Use actual signed tread speed for lockup, differential action,
+          // rolling in reverse and spin under power.
           const TAU = Math.PI * 2;
-          wh.spinF = (wh.spinF + (vF / wh.fl.r) * dtw) % TAU;
-          wh.spinR = (wh.spinR + wR * dtw) % TAU;
-          if(replay?.wheels){wh.spinF=replay.wheels[0];wh.spinR=replay.wheels[1];}
-          // Angle-kit Ackermann: lead (inner) wheel flops to full lock,
-          // trailing wheel runs ~14% less — like cut knuckles + extended
-          // arms in the photos. Single shared angle used to point both
-          // wheels identically, which reads as stock steering even at lock.
-          const steerDeg = rc.steer;
-          const stBase = -steerDeg * Math.PI / 180;
-          let stL = stBase, stR = stBase;
-          if (steerDeg > 1) { stR = stBase; stL = stBase * 0.86; }
-          else if (steerDeg < -1) { stL = stBase; stR = stBase * 0.86; }
-          wh.fl.st.rotation.y = stL; wh.fr.st.rotation.y = stR;
-          wh.fl.sp.rotation.x = wh.spinF * modelFlip; wh.fr.sp.rotation.x = wh.spinF * modelFlip;
-          wh.rl.sp.rotation.x = wh.spinR * modelFlip; wh.rr.sp.rotation.x = wh.spinR * modelFlip;
-          // Spring travel is already relative to the tilted hardpoint.
-          // Adding a second terrain delta here would lift the uphill tires twice.
+          const wheels=[wh.fl,wh.fr,wh.rl,wh.rr];
+          for(let i=0;i<4;i++){
+            const w=wheels[i];
+            const velocity=car.treadSpeed ? car.treadSpeed[i]*CAM_S : vF;
+            w.spin=replay?.wheels ? replay.wheels[i>>1] :
+              ((w.spin||0)+velocity*dtw/w.r)%TAU;
+            w.sp.rotation.x=w.spin*modelFlip;
+          }
+          wh.spinF=wh.fl.spin;wh.spinR=wh.rl.spin;
+          // Show the same Ackermann angles used at the contact patches.
+          const inner=-rc.steer*Math.PI/180;
+          const outer=-(rc.outerSteer??rc.steer)*Math.PI/180;
+          wh.fl.st.rotation.y = rc.steer>0 ? outer : inner;
+          wh.fr.st.rotation.y = rc.steer>0 ? inner : outer;
+          // Resolve the small difference between the last spring sample
+          // and the *interpolated* wheel center on a bank, curb or shoulder.
+          // A genuinely unloaded tire can droop freely above the surface.
           const kDrive=model.scale.x||1;
-          for(const [i,key] of ['fl','fr','rl','rr'].entries()){
-            const w=wh[key];
-            if(!w?.base||!w.st)continue;
-            let travel=pose?(pose.travel?.[i]||0)*pose.scale:0;
-            if(!pose){
-              const v=w.base.clone().multiplyScalar(kDrive).add(model.position);
-              v.y=0; v.applyQuaternion(carGroup.quaternion);
-              travel=_fH(px+v.x,py+v.z)-sm.h-v.y;
+          const orientation=carGroup.quaternion.clone().multiply(model.quaternion);
+          const up=new THREE.Vector3(0,1,0).applyQuaternion(orientation);
+          const hub=new THREE.Vector3(),axle=new THREE.Vector3(),n=new THREE.Vector3();
+          for (const [i,w] of wheels.entries()) {
+            const travel=(pose?.travel?.[i]||0)*(pose?.scale||CAM_S);
+            let shift=travel;
+            hub.copy(w.base).multiplyScalar(kDrive).applyQuaternion(model.quaternion)
+              .add(model.position).applyQuaternion(carGroup.quaternion).add(carGroup.position)
+              .addScaledVector(up,-RIDE); // sample the untrimmed hardpoint
+            const ground=sampleGround(hub.x,hub.z,game);
+            if (ground && w.tread.length) {
+              n.set(ground.nx,ground.ny,ground.nz);
+              axle.set(1,0,0).applyQuaternion(w.sp.parent.quaternion)
+                .applyQuaternion(w.st.quaternion).applyQuaternion(orientation);
+              const d=axle.dot(n), radial=Math.sqrt(Math.max(0,1-d*d));
+              let support=0;
+              for (const {r,x} of w.tread) support=Math.max(support,radial*r-d*x);
+              const contact=(support*kDrive-(hub.y-ground.h)*n.y)/Math.max(.55,n.dot(up));
+              // Suspension travel limits prevent a strut stretching down
+              // a drop. An airborne wheel only needs a penetration guard.
+              shift=pose?.grounded?.[i]===false ? Math.max(travel,contact) : contact;
             }
-            w.sus=Math.max(-.13*CAM_S,Math.min(.13*CAM_S,travel-RIDE));
+            w.sus=THREE.MathUtils.clamp(shift,-.13*CAM_S,.20*CAM_S)-RIDE;
             w.st.position.y=w.base.y+w.sus/kDrive;
           }
         }
-      } catch {}
+      } catch (error) { console.warn('[3d] suspension pose',error); }
       if(!replay && trailerFrameSink) {
         const wh=model && wheelRigs.get(model);
         try { trailerFrameSink(now,rc,game,trailerCameraPose(),wh?[wh.spinF,wh.spinR]:null,{lightningPower,mixers:trackMixers.map(m=>m.time)}); }
         catch(error){ console.error('[Trailer capture]',error); }
       }
-      // Blob hugs the ground (epsilon over the surface to avoid z-fight),
-      // well below the seated tire bottoms — it is a contact darkening, not
-      // a lifted shadow disc.
-      blob.position.set(rc.xPos, hT + 0.12, rc.yPos);
+      const footprint=blob.geometry.attributes.position;
+      const k=trackCarScale*8;
+      blob.position.set(px,hT+.014*CAM_S,py);
+      blob.rotation.set(-Math.PI/2,-phi,0,'YXZ');
+      blob.scale.set(2.86*k,5.38*k,1);
+      const sn=Math.sin(phi),cs=Math.cos(phi);
+      for(let i=0;i<footprint.count;i++){
+        const x=footprint.getX(i)*blob.scale.x, z=-footprint.getY(i)*blob.scale.y;
+        const ground=_fH(px+x*cs-z*sn,py+x*sn+z*cs);
+        footprint.setZ(i,Math.max(-CAM_S,Math.min(CAM_S,ground-hT)));
+      }
+      footprint.needsUpdate=true;
+      blob.material.opacity=1-THREE.MathUtils.smoothstep(sm.h-hT,.1*CAM_S,1.2*CAM_S);
       updateSunShadow(replay,hT);
       // Stream vegetation around the active lens (including free-fly and pins),
       // not around the vehicle when the camera is elsewhere.
@@ -6315,8 +6235,18 @@ export async function createView3D(opts) {
       cloudUni.uTime.value = now / 1000;
       cloudUni.uFlash.value = lightningPower;
       cloudUni.uStorm.value += (weatherStormTarget - cloudUni.uStorm.value) * Math.min(1, frameDt * 0.7);
+      // Map Maker tracks span different units per metre. Preserve depth haze
+      // across stage lengths without veiling the first hundred metres.
+      if(isNight){
+        // Exp2 extinction in metres, independent of imported route size.
+        const haze=weatherProfile(weatherMode).haze;
+        scene.fog.density=(light.fog/.00026)*(.0082+.007*haze)/CAM_S;
+      }else if(game.track?.local && game.track?.mesh?.fit?.kind==='geo'){
+        const fit=game.track.mesh.fit;
+        scene.fog.density=DAY.fogD*(light.fog/.00032)*(1+weatherProfile(weatherMode).haze*.3)*12/(fit.w/fit.sizeX);
+      }
       weatherFogBase.setHex(isNight ? NIGHT.fog : timeFogColor(fogDayHex));
-      weatherFogTarget.copy(weatherFogBase).lerp(weatherFogStorm, cloudUni.uStorm.value * (isNight ? 0.38 : 0.72));
+      weatherFogTarget.copy(weatherFogBase).lerp(weatherFogStorm, cloudUni.uStorm.value * (isNight ? 0.10 : 0.72));
       scene.fog.color.lerp(weatherFogTarget, Math.min(1, frameDt * 0.8));
       const stormCover = weatherMode === 'storm' ? 0.14 : (weatherMode === 'rain' ? 0.25 : (weatherMode === 'damp' ? 0.38 : (CLOUD_COVER[skyKey] || 0.44)));
       cloudUni.uCover.value += (stormCover - cloudUni.uCover.value) * Math.min(1, frameDt * 0.55);
@@ -6333,34 +6263,11 @@ export async function createView3D(opts) {
       flareSrc.elCore.position.copy(cameraWorldPos).addScaledVector(SUN_DIR, 3000);
       flareSrc.elStreak.position.copy(cameraWorldPos).addScaledVector(SUN_DIR, 3000);
     } catch {}
-      // brake lights flare under braking, headlights stay constant
-      // (presentation read of sim input — never written)
-      try {
-        // bmv lens extraction needs decoded textures: retry for the first
-        // seconds of the drive when the name pass found no brake evidence.
-        // (Before the retry lands, the positional pass's red clones cover
-        // the rear — never authored boxes.)
-        if (modelId && modelId.indexOf('bmv') === 0 && bmvRetry < 600) {
-          const lm0 = carLightMats.get(modelId);
-          if (lm0 && !lm0.brake.length && model) {
-            bmvRetry++;
-            if (bmvRetry % 30 === 0) {
-              const nb = [];
-              try { if (extractBmvLenses(model, nb) && nb.length) { for (const m of nb) lm0.brake.push(m); } } catch {}
-            }
-          } else bmvRetry = 999;
-        }
-        const lm = carLightMats.get(modelId);
-        if (lm && (lm.brake.length || lm.head.length)) {
-          const braking = !!(game.input && (game.input.down || game.input.eBrake));
-          // brake red must stay RED, not blow out to white: 4 blooms hard
-          // without clipping the hue (8+ went white through ACES+bloom).
-          // Idle stays DIM (below the bloom threshold) so the car doesn't
-          // sit in a red glow with no pedal input.
-          for (const mm of lm.brake) mm.emissiveIntensity = (braking ? light.brake : light.brakeIdle) * (mm.userData.brakeMul || 1);
-          for (const mm of lm.head) mm.emissiveIntensity = isNight ? 4.5 : 2.2;
-        }
-      } catch {}
+      // Use the same brake pressure for keys, touch and analog pedals.
+      // The brake key becomes reverse on a second press at rest.
+      const braking=car.isHandbraking || !!game.input?.eBrake ||
+        (!car._revLatch && (car._brakePressure>.03 || !!game.input?.down));
+      updateVehicleLights(braking);
 
       // clip active state (same id the 2D HUD/scoring uses)
       const hot = game.score.activeClipId;
@@ -6371,7 +6278,7 @@ export async function createView3D(opts) {
       // travel, faded by age — proper slide lines instead of dotted squares.
       const arr = game.tire;
       const fxScale = metricTrack ? CAM_S / 8 : 1;
-      const markLift = metricTrack ? 0.012 * CAM_S : 0.8;
+      const markLift = .013 * CAM_S;
       let n = Math.min(arr.length, MARK_MAX);
       if (n % 2) n--;
       const start = arr.length - n;
@@ -6385,18 +6292,19 @@ export async function createView3D(opts) {
           const len = Math.hypot(dx, dy);
           // age fade (older = smaller k) folded with the pool's own decay
           const a = Math.max(0, Math.min(0.7, (p0.o + p1.o) / 2) * (0.25 + 0.75 * (k / Math.max(1, P - 1))));
-          if (len < 0.5 * fxScale || len > 40 * fxScale || a <= 0.01 || !!p0.dust!==!!p1.dust) {
+          if ((p0.tick!=null && p1.tick!==p0.tick+1) || len < .18 * fxScale || len > 12 * fxScale || a <= 0.01 || !!p0.dust!==!!p1.dust) {
             for (let z = 0; z < 12; z++) markPos[o + z] = 0;
             for (let z = 0; z < 4; z++) markCol[c4 + z * 4 + 3] = 0;
           } else {
-            const halfWidth = 1.8 * fxScale;
+            const halfWidth = (p0.dust ? 1.35 : .94) * fxScale;
             const nx = (-dy / len) * halfWidth, ny = (dx / len) * halfWidth;
             const ax = p0.x - nx, ay = p0.y - ny, bx = p0.x + nx, by = p0.y + ny;
             const cx = p1.x - nx, cy = p1.y - ny, dx2 = p1.x + nx, dy2 = p1.y + ny;
-            markPos[o] = ax; markPos[o + 1] = _fH(ax, ay) + markLift; markPos[o + 2] = ay;
-            markPos[o + 3] = bx; markPos[o + 4] = _fH(bx, by) + markLift; markPos[o + 5] = by;
-            markPos[o + 6] = cx; markPos[o + 7] = _fH(cx, cy) + markLift; markPos[o + 8] = cy;
-            markPos[o + 9] = dx2; markPos[o + 10] = _fH(dx2, dy2) + markLift; markPos[o + 11] = dy2;
+            // A trail is stationary. Sample each pair of tire edges only on
+            // creation, then share the same edge between adjacent segments.
+            if(p0.edge===undefined) p0.edge=[ax,_fH(ax,ay)+markLift,ay,bx,_fH(bx,by)+markLift,by];
+            if(p1.edge===undefined) p1.edge=[cx,_fH(cx,cy)+markLift,cy,dx2,_fH(dx2,dy2)+markLift,dy2];
+            markPos.set(p0.edge,o); markPos.set(p1.edge,o+6);
             for (let z = 0; z < 4; z++) {
               markCol[c4 + z * 4] = p0.dust?.045:0;
               markCol[c4 + z * 4 + 1] = p0.dust?.025:0;
@@ -6409,9 +6317,13 @@ export async function createView3D(opts) {
       }
       // mirror the 2D view's fade (2D decay never runs while the 3D view owns
       // the frame): marks dissolve over ~4s instead of living forever.
-      for (let i = start; i < arr.length; i++) arr[i].o -= 0.003;
-      markGeo.attributes.position.needsUpdate = true;
-      markGeo.attributes.color.needsUpdate = true;
+      for (let i = start; i < arr.length; i++) arr[i].o -= frameDt*.103;
+      if(q){
+        markGeo.attributes.position.addUpdateRange(0,q*12);
+        markGeo.attributes.color.addUpdateRange(0,q*16);
+        markGeo.attributes.position.needsUpdate = true;
+        markGeo.attributes.color.needsUpdate = true;
+      }
       markGeo.setDrawRange(0, q * 6);
 
       // smoke sprites (recycle pool). NOTE: the 2D view ages smoke inside
@@ -6419,23 +6331,46 @@ export async function createView3D(opts) {
       // the 3D view must decay game.smoke itself, or parked smoke hangs
       // frozen forever.
       for (const sp of smokePool) sp.visible = false;
-      const clouds = game.smoke.slice(-SMOKE_MAX);
-      for (const p of clouds) {
+      const smokeStart=Math.max(0,game.smoke.length-(quality==='low'?18:quality==='med'?32:SMOKE_MAX));
+      const protectView=cameraControl.mode==='chase' && !replay && (cameraPreset().collision || viewMode==='side');
+      smokeSight.copy(carGroup.position).sub(camP.position);
+      smokeSight.y+=.7*CAM_S;
+      const sightLength=Math.max(1,smokeSight.length());
+      smokeSight.divideScalar(sightLength);
+      for (let i=smokeStart;i<game.smoke.length;i++) {
+        const p=game.smoke[i];
         if (p.o <= 0.02) continue; // dead: decayed below, skipped for display
         const sp = smokePool[smokeCursor++ % SMOKE_MAX];
         sp.visible = true;
-        const grow = p.dust ? 1+(p.age||0)*1.45 : 1 + (1 - p.o / 0.5) * 1.6;
+        const grow = p.dust ? 1+(p.age||0)*1.45 : 1+(p.age||0)*1.9;
         const sz = Math.max(2 * fxScale, p.s * grow);
         // Billboard sprites face the camera, so their lower half used to
         // slice through the ground at shallow chase-camera angles. Lift the
         // center above the sampled road/terrain hit. The sprite's depth test
         // then lets the real surface occlude its underside instead of cutting
         // a flat camera-facing slice through the ground.
-        const rise=p.dust?Math.max(1.5*fxScale,sz*.28)+(p.age||0)*2.4*fxScale:Math.max(5*fxScale,sz*.82);
-        sp.position.set(p.x, sampleH(p.x,p.y,game)+rise,p.y);
+        const rise=p.dust?Math.max(1.5*fxScale,sz*.28)+(p.age||0)*2.4*fxScale:Math.max(1.1*fxScale,sz*.26)+(p.age||0)*2.8*fxScale;
+        // Tire smoke stays where it was emitted. Only moving dust needs
+        // another terrain lookup as it travels across the ground.
+        const ground=p.dust?sampleH(p.x,p.y,game):(p.ground??=sampleH(p.x,p.y,game));
+        sp.position.set(p.x,ground+rise,p.y);
         sp.scale.set(sz*(p.dust?1.4:1),sz*(p.dust?.76:1),1);
-        sp.material.opacity=Math.min(.5,p.o);
+        // Fade billboards covering the projected car, including wide puffs
+        // whose centers are off-axis. Keep the plume outside the sightline.
+        let visibility=1;
+        if(protectView){
+          puffOffset.copy(sp.position).sub(camP.position);
+          const depth=puffOffset.dot(smokeSight);
+          const lateral=puffOffset.addScaledVector(smokeSight,-depth).length();
+          const clearance=lateral-1.88*CAM_S*Math.max(0,depth/sightLength);
+          const side=THREE.MathUtils.smoothstep(clearance,0,sz*.72);
+          const behind=THREE.MathUtils.smoothstep(depth-sightLength,0,2.6*CAM_S);
+          visibility=Math.max(side,behind)*THREE.MathUtils.smoothstep(depth,1*CAM_S,3*CAM_S);
+        }
+        sp.material.opacity=visibility*p.o*(p.dust ? .68 : .52);
+        sp.visible=sp.material.opacity>.004;
         sp.material.map=p.dust?dustTex:smokeTex;
+        sp.material.rotation=p.dust?0:(p.rotation||0)+(p.age||0)*.72;
         // Store the source material on the emitted particle so dust does not
         // suddenly turn white when the car returns to pavement.
         const dusty=p.dust??(game.score?!!game.score.offRoad:!!(game.lastSnap&&game.lastSnap.offRoad));
@@ -6445,9 +6380,14 @@ export async function createView3D(opts) {
       // frame-rate independent): without this, smoke never dies in 3D.
       for (const p of game.smoke) {
         if(p.dust){p.age=(p.age||0)+frameDt;p.o-=frameDt*(p.decay||.33);p.x+=(p.vx||0)*frameDt;p.y+=(p.vz||0)*frameDt;}
-        else p.o -= frameDt * 1.2;
+        else {p.age=(p.age||0)+frameDt; p.o-=frameDt*(p.decay||.82);}
       }
-      game.smoke = game.smoke.length > 280 ? game.smoke.slice(-280).filter(s => s.o > 0.02) : game.smoke.filter(s => s.o > 0.02);
+      let alive=0;
+      for(let i=Math.max(0,game.smoke.length-280);i<game.smoke.length;i++){
+        const puff=game.smoke[i];
+        if(puff.o>.02)game.smoke[alive++]=puff;
+      }
+      game.smoke.length=alive;
       // Wall-contact sparks fly away from the scrape, hit the same sampled
       // track surface as the tires, bounce with energy loss, then cool out.
       try {
@@ -6534,23 +6474,26 @@ export async function createView3D(opts) {
        updateFlagCloth(frameDt);
        const flash = lightningPower;
        const stormShade = isNight ? 0.94 : weatherMode === 'storm' ? 0.62 : (weatherMode === 'rain' ? 0.78 : (weatherMode === 'damp' ? 0.92 : 1));
-       hemi.intensity = (isNight ? (light.amb * 1.35) : DAY.hemiI * (light.amb / 0.35)) * stormShade + flash * 3.2;
-       sun.intensity = (isNight ? light.moon : DAY.sunI * (light.moon / 0.9)) * stormShade + flash * 2.2;
+       hemi.intensity = (isNight ? (light.amb * 1.35) : DAY.hemiI * (light.amb / LIGHT_DEFAULTS.amb)) * stormShade + flash * 3.2;
+       sun.intensity = (isNight ? light.moon : DAY.sunI * (light.moon / LIGHT_DEFAULTS.moon)) * stormShade + flash * 2.2;
       const skyStormDim = 1 - cloudUni.uStorm.value * (isNight ? 0.94 : 0.74);
       skyDomeMat.color.setHex(timeSkyTint()).multiplyScalar(skyStormDim * (1 + flash * 0.45));
        updateRain(frameDt, Math.hypot(car.xSpeed || 0, car.ySpeed || 0));
        // track-embedded animation (dragon tail sway): render-dt, clamped
        for (const [i,m] of trackMixers.entries()) { try { if(replay&&Number.isFinite(replay.env?.mixers?.[i]))m.setTime(replay.env.mixers[i]);else m.update(Math.min(frameDt, 0.05)); } catch {} }
 
-      // The lightweight action-camera lens pass also runs on Low when selected;
-      // bloom, godrays, grade and AA remain gated by the device tier.
-      if (!directRendering && (quality !== 'low' || lensActive() || weatherProfile(weatherMode).rainRate > 0)) {
+      const motionSpeed=Math.hypot(rc.xSpeed,rc.ySpeed)*60/CAM_S;
+      const amount=game.paused || game.finished ? 0 :
+        THREE.MathUtils.smoothstep(motionSpeed,2,12)*THREE.MathUtils.clamp(light.motionBlur,0,2);
+      const lowMotion=amount>0 && game.fps>=28;
+      if (!directRendering && (quality !== 'low' || lowMotion || lensActive() || weatherProfile(weatherMode).rainRate > 0)) {
         actionCameraPass.enabled = lensActive();
         const cam = camP;
-        const spNow = Math.hypot(car.xSpeed || 0, car.ySpeed || 0);
-        gradePass.uniforms.uBlur.value = quality === 'high'
-          ? Math.min(1, spNow / 26) * Math.min(1, Math.abs(car.driftAngle || 0) / 26) * 0.25
-          : 0;
+        gradePass.enabled = quality!=='low' || lowMotion;
+        gradePass.uniforms.tDepth.value=sceneFrame.depthTexture;
+        gradePass.uniforms.uBlur.value=amount*Math.min(2.5,.024/Math.max(frameDt,.001));
+        gradePass.uniforms.uSamples.value=quality==='low'?4:quality==='med'?6:8;
+        gradePass.uniforms.uTexel.value.set(1/composer.readBuffer.width,1/composer.readBuffer.height);
         gradePass.uniforms.uAspect.value =
           cameraAspect();
         actionCameraPass.uniforms.uAspect.value = cameraAspect();
@@ -6564,8 +6507,8 @@ export async function createView3D(opts) {
         const coverSun = cloudDome.visible ? lastCoverSun : 0;
         const edgeSun = coverSun * (1 - coverSun) * 4;
         try {
-          const baseSunI = isNight ? light.moon : DAY.sunI * (light.moon / 0.9);
-          const baseHemiI = isNight ? (light.amb * 1.35) : DAY.hemiI * (light.amb / 0.35);
+          const baseSunI = isNight ? light.moon : DAY.sunI * (light.moon / LIGHT_DEFAULTS.moon);
+          const baseHemiI = isNight ? (light.amb * 1.35) : DAY.hemiI * (light.amb / LIGHT_DEFAULTS.amb);
           const stormShade = isNight ? 0.94 : weatherMode === 'storm' ? 0.62 : (weatherMode === 'rain' ? 0.78 : (weatherMode === 'damp' ? 0.92 : 1));
           sun.intensity = baseSunI * stormShade * (1 - 0.55 * coverSun) + flash * 2.2;
           hemi.intensity = baseHemiI * stormShade * (1 - 0.30 * coverSun) + flash * 3.2;
@@ -6578,7 +6521,7 @@ export async function createView3D(opts) {
             flareSrc.elStreak.material.color.copy(flareBase.streak).multiplyScalar(dim);
           }
         } catch {}
-        if (actionCameraPass.enabled) actionCameraPass.uniforms.tSceneDepth.value = sceneFrame.depthTexture;
+
         const savedOverride = scene.overrideMaterial, savedAutoClear = renderer.autoClear;
         try {
           if (godPass.enabled) {
@@ -6588,13 +6531,17 @@ export async function createView3D(opts) {
             else renderGodraysDepth(renderer, scene, cam, sun.shadow.camera, godTargets, true, false);
             updateGodraysUniforms(godPass.uniforms, {
               camera: cam, light: sun, lightCam: sun.shadow.camera, targets: godTargets,
-              density: 0.0006 * (1 + 2.2 * edgeSun), intensity: (isNight ? 0.45 : 0.55) * (1 + 1.3 * edgeSun) * (1 - 0.30 * coverSun) * (1 - 0.97 * cloudUni.uStorm.value), farFade: 320, steps: 26, heightFalloff: 0.05, rangeFalloff: 0.015,
+              density: .0016 / CAM_S * (1 + 1.2 * edgeSun), intensity: (isNight ? .29 : .16) * (1 + 1.3 * edgeSun) * (1 - 0.30 * coverSun) * (1 - 0.97 * cloudUni.uStorm.value), farFade: 42*CAM_S, steps: 16, heightFalloff: .36/CAM_S, rangeFalloff: .12/CAM_S,
             });
             godPass.uniforms.tDepth.value = sceneFrame.depthTexture;
             godPass.uniforms.nativeDepth.value = true;
           }
           waterAmount.value=weatherProfile(weatherMode).wetness;
-          if (waterAmount.value > 0 && roadWeatherMats.size && now - mirrorUpdatedAt >= 1000 / (quality === "low" ? 15 : 30)) {
+          // A wet-road reflection costs another scene render. Leave frames
+          // between refreshes even when a lower-end GPU is already struggling.
+          const mirrorHz=Math.min(quality==='low' ? 7 : quality==='med' ? 15 : 24,
+            replay ? 24 : Math.max(1,(game.fps || 60)*.4));
+          if (waterAmount.value > 0 && roadWeatherMats.size && now - mirrorUpdatedAt >= 1000 / mirrorHz) {
             mirrorUpdatedAt=now;
             roadMirror.position.set(rc.xPos,sm.h,rc.yPos);
             roadMirror.updateMatrixWorld();

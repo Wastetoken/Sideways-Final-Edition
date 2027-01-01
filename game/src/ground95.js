@@ -5,7 +5,7 @@ export function isHarunaTrack(track){
  ['e46214bb-afd0-4e67-88b5-b8a693b6d9bb','ff5cca20-3679-47a3-8877-dd10b3edb47f'].includes(track?.mapId);
 }
 export function looseSurfaceAt(track,x,z){
- if(!isHarunaTrack(track)||!track?.floor95)return false;
+ if(!track?.floor95)return false;
  return track.floor95.sample(x,z)?.surface==='dirt';
 }
 // Only Map Maker 9.5 route exports use this route-specific sampler.
@@ -51,7 +51,7 @@ export function install(root,visual,track){
    for(let k=0;k<3;k++)v[i*3+k]=m[k]*x+m[4+k]*y+m[8+k]*z+m[12+k];
   }
   // The handcrafted "1GRASS_GROUND" is actually textured paving, not grass.
-  const surface=haruna?(role===0?'asphalt':role===1||handcrafted&&/^1GRASS_GROUND/.test(name)?'paved':'dirt'):null;
+  const surface=role===0?'asphalt':role===1||handcrafted&&/^1GRASS_GROUND/.test(name)?'paved':'dirt';
   const mesh={v,id,role,surface};
   for(let i=0;i+2<(id?id.count:p.count);i+=3){
    const a=3*(id?id.getX(i):i),b=3*(id?id.getX(i+1):i+1),c=3*(id?id.getX(i+2):i+2);
@@ -78,7 +78,7 @@ export function install(root,visual,track){
   const inRoad=edge<=.08*S;
   let result=null,shoulder=null,shoulderCost=Infinity;best=Infinity;
   for(const {mesh:{v,id,role,surface},i} of bins.get(cell)||[]){
-   if(inRoad&&role!==0&&!haruna)continue;
+
    const a=3*(id?id.getX(i):i),b=3*(id?id.getX(i+1):i+1),c=3*(id?id.getX(i+2):i+2);
    const u=v[b]-v[a],w=v[b+2]-v[a+2],r=v[c]-v[a],s=v[c+2]-v[a+2],det=u*s-w*r;
    if(Math.abs(det)<1e-9)continue;
@@ -92,7 +92,7 @@ export function install(root,visual,track){
    // Keep the existing road selection on actual asphalt. But where metadata
    // slightly exceeds the road's triangle edge, use measured shoulder/gutter
    // instead of levitating over an invented centerline plane.
-   if(haruna&&inRoad&&role!==0){
+   if(inRoad&&role!==0){
     if(cost<shoulderCost&&Math.abs(y-(ref??h??y))<4*S){shoulderCost=cost;shoulder=hit;}
     continue;
    }

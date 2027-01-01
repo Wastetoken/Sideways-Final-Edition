@@ -86,7 +86,12 @@ export class OnboardAudio {
     const spooling = eligible && this.held >= SPOOL_DELAY - 1e-6;
     this.lastState={...state,active,heldSeconds:this.held,spoolEligible:spooling};
     const gains = onboardMix({...state, active, throttle:spooling});
+    // Spool pressure follows engine load and speed through the gear.
+    // Vary the existing loop continuously, without retriggering its attack.
+    const spool = Math.min(1, Math.max(0, ((state.rpm ?? 6000)-1400)/4600));
+    gains.spool *= (.18+.82*spool) * (state.load ?? 1);
     for (const key of Object.keys(FILES)) this.setVoice(key, gains[key]);
+    this.voices.spool?.source.playbackRate.setTargetAtTime(.78+.27*spool, this.ctx.currentTime, .09);
   }
   interruptSpool() {
     this.held = 0;

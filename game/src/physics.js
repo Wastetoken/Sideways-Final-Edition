@@ -1,111 +1,41 @@
 import * as road95 from './ground95.js';
-// ============================================================
-// RAPIER 3D VEHICLE MODEL — heavy planted RWD drift car.
-// Port of the owner's Godot RigidBody3D drift controller onto a Rapier
-// dynamic rigid body (chassis), with analytic raycast suspension +
-// per-wheel tire forces applied at the contact patches so they generate
-// real torque about the center of mass.
-//
-// External contract (UNCHANGED — game.js / scoring / audio / UI untouched):
-//   makeCar / stepCar(car, input, p) / DRIFT_DEFAULTS (same 8 keys)
-//   legacy outputs: xPos/yPos, xSpeed/ySpeed, speed (signed fwd),
-//   angle, driftAngle, angularVelocity, isTurning, isReversing.
-// Render still yaws the model to angle+driftAngle. Scoring, collisions,
-// audio, UI and tuning sliders all read the same fields.
-//
-// What changed is HOW those fields are produced:
-//   - Rapier dynamic rigid body (mass 1280 kg, Godot COM (0,0.24,0.05),
-//     Godot linear/angular damping, hull cuboid + friction/restitution)
-//   - 4 raycast spring/damper suspensions vs ground (+ bump stops, ARBs)
-//   - per-wheel nonlinear lateral tire curves (tanh slip, F/R grip split,
-//     handbrake cut, rear traction circle, high-angle kinetic falloff)
-//   - RWD engine torque taper, brake bias, reverse gear, rolling drag
-//   - speed-sensitive steering + caster self-align, aero drag,
-//     handbrake yaw torque, excess-drift stabilizer, yaw-rate damping
-//   - fixed 1/60 Rapier timestep, stepped once per stepCar call inside the
-//     game's existing fixed-accumulator loop (render-rate independent);
-//     the renderer's existing prevPose/stepDelta extrapolation carries the
-//     body to 120Hz+ displays (see render3d.js draw()).
-//
-// Physics runs in meters and converts at the world boundary. Most tracks use
-// 8 world-units per meter; Mt.Drift supplies its own measured scale so its
-// rendered car, chassis and GLB geometry share the same dimensions.
-// Tune mapping (same 8 slider keys, same ranges as the v2 model):
-//   maxSpeed -> top speed (m/s) = maxSpeed * 7.5   (5 = 37.5 m/s).
-//   Punch does NOT scale with it: the engine taper normalizes against the stock
-//   37.5 m/s reference, so the slider only moves the top end plus the 1.15x
-//   overspeed cut. (It used to de-taper the engine too — more force
-//   everywhere AND a higher ceiling — which is why the whole right side of
-//   the old 5..25 range was undrivable.)
-//   accelerationFactor -> engine scale vs 0.2 stock (Godot 16800 N)
-//   maxReverseSpeed -> reverse top (m/s) = |it| * 7.5
-//   decelerationFactor -> brake scale vs 0.1 stock (Godot 11500 N)
-//   driftFactor + oversteer -> rear looseness (size of the traction-circle budget)
-//   turnFactor -> steering authority + max wheel angle (<= 1.05 rad cap, angle kit)
-//   eBrakeDecay -> handbrake drag blend (0.95 stops dead .. 0.999 icy)
-//
-// Backend: @dimforge/rapier3d-compat pinned at 0.21.0 (registry latest,
-// verified: init + world step + force-at-point + ray + mass properties).
-// If the WASM module cannot load (offline CDN), stepCar falls back to the
-// legacy v2 momentum model in this same file so the game never bricks.
-// ============================================================
+// Rapier chassis in SI units. Suspension, tire contact and aerodynamic drag
+// produce all free-driving motion. The driver always commands steering direction.
+// The public car fields retain the game's world-unit / fixed-step convention.
+export const BUILD = '66.0';
 
-// physics build tag — bump on every edit so headless tests can assert freshness.
-// rapier-26: stable straight-line balance (rear stiffer than front), rear
-// friction ellipse replaces the on/off power-burn grip cut, smoothed throttle,
-// continuous caster / yaw-damp / excess-drift ramps, front slip-angle limiter.
-// rapier-28: brake-hold at ~0 HOLDS (no reverse creep); reverse latches only
-// on a fresh press (re-applied over the cleaned 26: dead-code removal,
-// stock-anchored looseness, reshaped e-brake, wheelSpin output).
-// rapier-29: steering slip measured against the tail while reversing —
-// nose-referenced ±180° was saturating the caster and parking the front
-// slip-limiter window near ±150°, flapping the front wheels in reverse+turn.
-// rapier-30: low-speed lock ramp keyed on ROLLING speed |fwdSpeed|, not total
-// flatSpeed — lateral slide velocity was opening the ramp mid-maneuver
-// (reverse+lock swung -18° to -36° hands-off as the car rotated), positive
-// feedback that whipped the car and visibly flopped the front wheels.
-// rapier-31: beveled hull (roundCuboid, ~8% smaller than visual) so the rear
-// glances off barriers instead of snagging a sharp box corner mid-slide.
-// rapier-32: fixed externalSync velocity units (x60/S, was xS/60) — every
-// wall touch that edited velocity used to nearly stop the body. The snag.
-// rapier-33: hull restitution 0 (was 0.18) — walls must scrape, never bounce.
-// rapier-37: per-wheel author ground (Sideways heightfield): tire forces +
-// contact velocity projected into the surface tangent plane, normal force
-// scaled by n.y (spec rules 2 + 5), airborne hold-skip (rule 3).
-// rapier-38: banked-grade fixes — (a) TRUE ground scale: the Sideways mesh
-// fit is S=8.421 wu/m, not the car-tuning SCALE=8, so heights/slopes read
-// 5% tall/steep through the old /8 path (rule: H/Sg, set per-track from
-// main.js via setGroundScale, default 8 = legacy behavior everywhere
-// else); (b) rear traction-circle bank assist: on cross-slope part of the
-// rear lateral budget permanently holds the car against downhill gravity,
-// so binary keyboard throttle + a 12 deg camber used to swing the tail
-// downhill and rotate the car hands-off. Lx now grows with |lateral grade|
-// (flat behavior identical), i.e. a throttle-modulation assist that only
-// exists on banking.
-// rapier-39: wall-aware attitude target — stencil legs climbing >0.5 m over
-// 0.8 m are rail tops/wall bases, not terrain (nose-against-barrier used to
-// read "ground rising ahead" and the hold stood the car on its tail).
-// rapier-40: measured wheel radius — the visual GLBs ship ~0.44-0.48 m tires
-// (world 3.5-3.8u), not the fixed 0.33 m guess. render3d measures each car's
-// true tire radius at load (lowest wheel-vertex Box3) and pushes it here via
-// setWheelRadiusM; the suspension raycast, spawn height and axle lever all
-// read it, so ride height = wheel radius minus compression with no per-car
-// hand-tuning. Default stays 0.33 until the first model reports.
-// Drift tune with progressive front slip control and separate bump and rebound damping.
-export const BUILD = 'rapier-49-haruna-surfaces';
+export const IDLE_RPM = 1100;
+export const REDLINE_RPM = 7500;
 
 export const DRIFT_DEFAULTS = Object.freeze({
   maxSpeed: 5,
   maxReverseSpeed: -5,
   accelerationFactor: 0.18,
-  driftFactor: 2.05,
-  turnFactor: 0.34,
-  oversteer: 1.7,
+  driftFactor: 2.85,
+  turnFactor: 0.40,
+  steeringTravel: 48,
+  oversteer: 1.8,
   decelerationFactor: 0.19,
   eBrakeDecay: 0.975,
+  abs: 1,
+  brakeBias: 63,
+  diffLock: 75,
 });
-// Rear looseness is judged against this: stock Drift factor x Oversteer = 1.0.
-const STOCK_LOOSE = DRIFT_DEFAULTS.driftFactor * DRIFT_DEFAULTS.oversteer;
+// Mechanical settings shared with the tuning readouts. Existing save keys
+// remain valid. The hydraulic control previously ran from strong to weak.
+export function setupValues(p) {
+  return {
+    rackRate: (p.turnFactor / .34) ** .8,
+    gearing: p.maxSpeed / 5,
+    reverse: Math.abs(p.maxReverseSpeed) * 2,
+    drive: p.accelerationFactor / .18,
+    axleTorque: (p.accelerationFactor / .18) ** .38,
+    rearGrip: 1 - (p.driftFactor - 2.05) * .13,
+    rearStiffness: 1 - (p.oversteer - 1.7) * .35,
+    brake: p.decelerationFactor / .19,
+    hand: Math.exp((.975-p.eBrakeDecay)*66)
+  };
+}
 
 // Step-level tuning. Speeds are world-units/step at 1/60s unless noted.
 export const PHYS = Object.freeze({
@@ -118,8 +48,6 @@ export const PHYS = Object.freeze({
   COAST_DRAG: 0.98,
   TURN_DRAG: 0.94,
   MAX_SMOKE: 500,
-  YAW_TGT_MAX: 1.15,
-  YAW_MAX: 2.0,
   YAW_DAMP: 0.004,
   KU_BASE: 0.010,
   K_REAR: 0.085,
@@ -151,27 +79,12 @@ export const PHYS = Object.freeze({
   R_BUMP_STOP: 65000.0,
   R_ARB: 11200.0,
   R_MASS: 1280.0,
-  R_LIN_DAMP: 0.08,
-  R_ANG_DAMP: 0.85,
-  R_MAX_STEER: 1.02, // angle kit: ~58 deg lock (was 0.66 / 38 deg stock)
-  R_ENGINE: 16800.0,
-  R_BRAKE: 11500.0,
+  R_LIN_DAMP: 0,
+  R_ANG_DAMP: 0,
+  R_BRAKE: 8900.0,
   R_AERO: 0.38,
-  R_YAW_HB: 2500.0,
-  R_YAW_EXCESS: 6400.0, // was 7200 — stop fighting 40-50 deg holds
-  R_YAW_DAMP: 2250.0, // was 2600 — let the nose answer the fronts
-  R_ATT_P_KP: 60000.0, // body attitude hold: stiff level spring (pitch about
-  R_ATT_P_KD: 20500.0, // the body-right axis). The tire/suspension forces that
-  R_ATT_R_KP: 66000.0, // used to stand the car on its tail (full-lock power)
-  R_ATT_R_KD: 11000.0, // or park it tilted now read as a SLIGHT lean — the
-  R_ATT_MAX: 25000.0,  // only lean the model is allowed (yaw is untouched).
-  R_YAW_EXCESS_DEG: 42.0, // was 34 — angle kit needs room to hold 40-50 deg
-  R_FZ_MIN: 1200.0,
-  R_FZ_MAX: 6200.0,
-  R_GRIP_F: 2.28, // stronger front axle; tighten the actual travel line
-  R_GRIP_R: 1.04,
-  R_LONG_RATIO: 1.34,   // rear friction ellipse: longitudinal capacity / lateral capacity
-  R_LAT_FLOOR: 0.35,    // rear lateral grip never drops below this fraction under power
+  R_GRIP_F: 1.30,
+  R_GRIP_R: 1.44,
 });
 
 // Godot hardpoints, body-local, meters: FL FR RL RR (front = -Z).
@@ -187,10 +100,6 @@ const RAPIER_URL =
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 let S = 8; // active track's world-units per meter
 const DT = 1 / 60;
-// Stock top speed in m/s (DRIFT_DEFAULTS.maxSpeed * 7.5 = 37.5). Engine taper
-// normalizes against THIS, never the tunable top, so the
-// Max speed slider only changes legs + cut, never punch.
-const STOCK_TOP_MS = DRIFT_DEFAULTS.maxSpeed * 7.5;
 function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 function wrapDeg(a) {
   a %= 360;
@@ -471,7 +380,7 @@ export function makeCar(x = 0, y = 0) {
     _curComp: [0.12, 0.12, 0.12, 0.12],
     _lastX: x, _lastY: y, _lastYaw: 0, _lastYr: 0,
     _lastXs: 0, _lastYs: 0,
-    rpm: 1600, gear: 1,
+    rpm: IDLE_RPM, gear: 1, engineLoad: 0, enginePedal: 0, limiting: false,
     _revLatch: false,  // brake-held-at-stop means HOLD; reverse only on fresh press
     _brakePrev: false,
     isHandbraking: false,
@@ -493,13 +402,16 @@ function ensureV2(car) {
   if (car.loadF === undefined) { car.loadF = 0.5; car.loadR = 0.5; }
   if (car.slipF === undefined) car.slipF = 0;
   if (car.slipR === undefined) car.slipR = 0;
+  if (!car._slip) car._slip=[0,0,0,0];
+  if (car._brakePressure===undefined) car._brakePressure=0;
+  if (!car.treadSpeed) car.treadSpeed=[0,0,0,0];
   if (!car._prevComp) car._prevComp = [0.12, 0.12, 0.12, 0.12];
   if (!car._curComp) car._curComp = [0.12, 0.12, 0.12, 0.12];
   if (car._steerCur === undefined) car._steerCur = 0;
   if (car._thr === undefined) car._thr = 0;
   if (car._revLatch === undefined) car._revLatch = false;
   if (car._brakePrev === undefined) car._brakePrev = false;
-  if (car.rpm === undefined) car.rpm = 1600;
+  if (car.rpm === undefined) car.rpm = IDLE_RPM;
   if (car.gear === undefined) car.gear = 1;
 }
 
@@ -541,23 +453,29 @@ function teleportBody(car, yawDeg) {
     { x: car.xPos / S, y: gx + (_wheelRadiusM - PHYS.R_WHEEL_RADIUS), z: car.yPos / S }, true);
   const initial=aligned(g,yawRad);
   _body.setRotation(initial,true);
-  car._terrP=Math.asin(bodyBasis(initial).fy);
-  car._terrR=Math.asin(bodyBasis(initial).ry);
   car.pose=null;
   _body.setLinvel({ x: 0, y: 0, z: 0 }, true);
   _body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   car._prevComp = [0.11, 0.11, 0.11, 0.11];
   car._curComp = [0.11, 0.11, 0.11, 0.11];
   car._steerCur = 0;
-  car._turnGrace=0;car._driftCarry=false;car._driftRelease=0;
-  car._straightHeading=null;car._straightIntegral=0;
-  car._spinHold=0;car._spinCarry=0;car._spinDir=0;car._spinBlend=0;car._spinTravel=0;
+  car.treadSpeed=[0,0,0,0];
+  car._slip=[0,0,0,0];
+  car._brakePressure=0;
+  car._handPressure=0;
+  car._valves=[1,1,1,1];
+  car.absActive=false;
+  car._clutchOpen=false;
+  car._flywheel=0;
+  car.rearSlipSpeed=0;
+  car._highRevTime=0;
   car._revLatch = false; car._brakePrev = false;
   car._thr = 0;
   car._lastX = car.xPos; car._lastY = car.yPos;
   car._lastYaw = yawDeg; car._lastYr = 0;
   car._lastXs = 0; car._lastYs = 0;
-  car.rpm = 1600; car.gear = 1;
+  car.rpm = IDLE_RPM; car.gear = 1;
+  car.engineLoad = car.enginePedal = 0; car.limiting = false;
 }
 
 // Re-seat the body after the game layer moved the car directly
@@ -575,6 +493,11 @@ function externalSync(car) {
   const dvy = (car.ySpeed || 0) - car._lastYs;
   if (dvx !== 0 || dvy !== 0) {
     const lv = _body.linvel();
+    // A rolling start from rest initializes the tires along with the body.
+    if(Math.hypot(lv.x,lv.z)<.05 && Math.hypot(dvx,dvy)>.3){
+      const b=bodyBasis(_body.rotation());
+      car.treadSpeed.fill((car.xSpeed*b.fx-car.ySpeed*b.fz)/(S*DT));
+    }
     // wu/step -> m/s is x60 steps/s /S wu/m (the inverse of the readback
     // lv*S*DT below). The old xS/60 underfed the body 56x, so every wall
     // touch that edited velocity nearly stopped the car — the snag.
@@ -586,13 +509,7 @@ function externalSync(car) {
     moved = true;
   }
   const dyaw = wrapDeg((car.yaw || 0) - car._lastYaw);
-  // Respect collision/wrap/respawn corrections instead of fighting them
-  // with the previous neutral heading target.
-  if (Math.abs(dyaw)>6 || Math.hypot(dx,dy)>S*2) {
-    car._straightHeading=null;
-    car._straightIntegral=0;
-    car._spinHold=0;car._spinCarry=0;car._spinDir=0;car._spinBlend=0;car._spinTravel=0;
-  }
+  if (Math.abs(dyaw)>6 || Math.hypot(dx,dy)>S*2) car._slip.fill(0);
   if (Math.abs(dyaw) > 1e-9) {
     _body.setRotation(product(quatFromYaw(dyaw*D2R),_body.rotation()),true);
     const av = _body.angvel();
@@ -610,10 +527,57 @@ function externalSync(car) {
   return moved;
 }
 
-// One Rapier physics step (DT = 1/60). Mutates `car` in place.
+const stockChassis={mass:1280,front:.51,yawRadius:1.32,spring:1,pedal:.15,bite:1,lowTorque:1,driveGrip:1.03,frontBite:.93,recovery:.155};
+let currentSetup, currentMounts;
+function fitChassis(setup){
+  if(currentSetup===setup && currentMounts===mounts)return;
+  const {mass,front,yawRadius}=setup;
+  // Use measured axles even on scaled tracks. Collider-local origin is at y=.62.
+  const z=mounts[0].z*front+mounts[2].z*(1-front);
+  // The narrow circuits scale the wheel lever arms too. Scale the
+  // yaw radius with that footprint, keeping the model's mass distribution.
+  const scale=clamp((mounts[2].z-mounts[0].z)/2.52,.77,1.06);
+  const yawInertia=mass*yawRadius*yawRadius*(.55+.45*scale*scale);
+  // Scale CG height on narrow game models along with their contact track.
+  const track=mounts[1].x-mounts[0].x;
+  const height=.425*Math.min(1,track/1.48);
+  _chassisCol.setMassProperties(mass,{x:0,y:height-.62,z},
+    {x:mass*yawRadius*yawRadius*.96,y:yawInertia,z:mass*.45},{x:0,y:0,z:0,w:1});
+  _body.recomputeMassPropertiesFromColliders();
+  currentSetup=setup;
+  currentMounts=mounts;
+}
+
+// All devices and both backends use the same steering geometry. A key
+// sweeps progressively across the rack, a stick specifies its position.
+// Rack travel and response do not depend on speed, yaw or throttle.
+function steerRack(car,input,p,rateScale){
+  const analog=Number.isFinite(input.steering);
+  const axis=analog?clamp(input.steering,-1,1):Number(!!input.right)-Number(!!input.left);
+  const lock=(p.steeringTravel??DRIFT_DEFAULTS.steeringTravel)*D2R;
+  const winding=Math.abs(car._steerCur);
+  const reversing=axis*car._steerCur<0;
+  const rate=analog?9:reversing?8:!axis?6:1.65+3.1*clamp(winding/.36,0,1);
+  const step=DT*rate*(1+(p.steeringBoost||0))*rateScale;
+  const a=car._steerCur=moveToward(car._steerCur,axis*lock,step);
+  car.isTurning=axis!==0;
+  car.steer=a*R2D;
+  const ratio=(mounts[1].x-mounts[0].x)/(mounts[2].z-mounts[0].z);
+  car.outerSteer=Math.atan2(Math.sin(a),Math.cos(a)+ratio*Math.abs(Math.sin(a)))*R2D;
+  return axis;
+}
+
 function rapierStep(car, input, p) {
+  const setup=p.chassis||stockChassis;
+  fitChassis(setup);
+  const {mass,front,spring,bite,pedal,lowTorque}=setup;
+  const tune=setupValues(p);
+  const ratedKW=p.wheelKW??180;
+  const baseKW=p.baseKW??ratedKW;
+  const powerW=ratedKW*1000*tune.drive;
+  const massRatio=mass/PHYS.R_MASS;
+  const staticPatch=i=>mass*9.81*.5*(i<2?front:1-front);
   ensureV2(car);
-  const top = Math.max(1, p.maxSpeed || 10);
 
   if (car._rbReset) {
     teleportBody(car, car.yaw || car.angle || 0);
@@ -626,16 +590,12 @@ function rapierStep(car, input, p) {
     _groundBody.setRotation(floor.q,true);
     _groundBody.setTranslation({x:car.xPos/S,y:floor.h-.10,z:car.yPos/S},true);
   }
-  let throttle = !!(input.up && !input.eBrake);
-  const brakeIn = !!input.down;
-  const hb = !!input.eBrake;
-  const steerIn = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  car.isTurning = steerIn !== 0;
-  car.isHandbraking = hb;
-  // Keyboard throttle is 0/1. A binary pedal slams the rear tires from full
-  // lateral grip to wheelspin in one step (and back on lift) — that on/off
-  // switch is most of what made slides feel snappy and unpredictable. Run it
-  // through a pedal/engine response: ~0.14 s up, ~0.10 s down.
+  const hb=!!input.eBrake;
+  const disconnected=!!input.clutch && !hb && !input.down;
+  const throttle=hb?0:clamp(Number(input.up)||0,0,1);
+  const brakePedal=clamp(Number(input.down)||0,0,1);
+  const brakeIn=brakePedal>0;
+  car.isHandbraking=hb;
 
   // --- read body state ---
   const t = _body.translation();
@@ -645,10 +605,10 @@ function rapierStep(car, input, p) {
   const B = bodyBasis(q);
   const fwd = { x: B.fx, y: B.fy, z: B.fz };
   const rgt = { x: B.rx, y: B.ry, z: B.rz };
-  const up = { x: B.ux, y: B.uy, z: B.uz };
+
   const fwdSpeed = lv.x * fwd.x + lv.y * fwd.y + lv.z * fwd.z;
   const flatSpeed = Math.hypot(lv.x, lv.z);
-  const yawDeg0 = yawFromBasis(B) * R2D;
+
   // Brake-vs-reverse intent: holding brake down to a stop must HOLD the car,
   // not creep backwards — reverse latches only on a FRESH press while nearly
   // stopped; braking through into a continued hold stays a hold, and pressing
@@ -658,142 +618,15 @@ function rapierStep(car, input, p) {
   if (!brakeIn || fwdSpeed > 0.5) car._revLatch = false;
   else if (brakeEdge && Math.abs(fwdSpeed) < 0.5) car._revLatch = true;
 
-  // --- speed-sensitive steering + caster self-align (Godot) ---
-  // ANGLE KIT: ~58 deg max lock (was 38 deg). Drift cars run cut knuckles +
-  // extended arms — the lead wheel flops to ~60 deg while the trailing wheel
-  // runs ~8-10 deg less Ackermann. Speed falloff relaxed so countersteer
-  // stays alive at pace (~32 deg at flat-out vs ~15 before); low-speed ramp
-  // keeps 65% lock at a standstill so it still turns in progressively.
-  const authT = clamp((p.turnFactor || 0.24) / 0.24, 0.2, 2.4);
-  // Hardware affects rack travel per second and front bite, even when
-  // speed-sensitive steering has already limited the maximum lock.
-  const rack = 1 + (p.steeringBoost || 0);
-  const stability = p.stabilityBoost || 0;
-  const authority = (0.75 + 0.25 * authT) * rack;
-  const speedFactor = clamp(1 - flatSpeed / 78, 0.50, 1);
-  // Low-speed manners: at a crawl the full 58° lock + instant rack + full
-  // tire grip pivots the car on the spot ("turns on a dime"). Ramp the lock
-  // in with ROLLING speed and slow the rack down low so turn-in is progressive.
-  // The ramp runs full-length through the breakaway zone (full by ~15 m/s) so
-  // the slide builds progressively; top-end steering is unchanged.
-  // Keyed on |fwdSpeed| (rolling), NOT flatSpeed (total): in a slide or a
-  // reverse arc the lateral velocity inflates flatSpeed, and the ramp would
-  // grant MORE lock the more sideways the car gets — positive feedback that
-  // whipped the car around and visibly swung the front wheels mid-maneuver
-  // (reverse+lock went -18° to -36° hands-off). Rolling speed stays honest.
-  const lonAbs = Math.abs(fwdSpeed);
-  const lowRamp = clamp((lonAbs - 1.0) / 14.0, 0.65, 1);
-  const steerCap = clamp(PHYS.R_MAX_STEER * speedFactor * authority * lowRamp, 4 * D2R, 1.05);
-  // slip angle for the caster term (velocity vs nose, horizontal)
-  let signedSlip = 0, driftDeg = 0;
-  if (flatSpeed > 2) {
-    const vl = Math.hypot(lv.x, lv.z) || 1;
-    const vhx = lv.x / vl, vhz = lv.z / vl;
-    const fxh = Math.hypot(fwd.x, fwd.z) || 1;
-    const fx0 = fwd.x / fxh, fz0 = fwd.z / fxh;
-    const dot = clamp(fx0 * vhx + fz0 * vhz, -1, 1);
-    // cross = fx0*vhz - fz0*vhx; negated so + = slide to the right,
-    // matching the legacy driftAngle convention.
-    signedSlip = -Math.atan2(fx0 * vhz - fz0 * vhx, dot);
-    driftDeg = Math.abs(signedSlip) * R2D;
-  }
-  const rawSlipDeg=driftDeg;
-  if (fwdSpeed < -0.5) {
-    // Reversing: measure slip against the TAIL (same convention as the
-    // drift readback below). Nose-referenced, backing up reads ~±180°,
-    // which saturated the caster at full lock, flipped it across the ±π
-    // branch cut, and parked the front-slip limiter window near ±150° —
-    // the front wheels snapped side-to-side when reversing with lock.
-    signedSlip = wrapRad(signedSlip + Math.PI);
-    driftDeg = Math.abs(signedSlip) * R2D;
-  }
-  // Full-lock handbrake held deliberately is a spin request, distinct
-  // from a quick drift-initiation tap. Let that manoeuvre carry through
-  // backwards travel without the normal recovery aids snapping it to 180.
-  const spinRequest=hb&&Math.abs(steerIn)>.72&&(flatSpeed>2.5||((car._spinCarry||0)>0&&Math.abs(av.y)>.7));
-  car._spinHold=spinRequest?(car._spinHold||0)+DT:0;
-  if(car._spinHold>.18 && (rawSlipDeg>25 || Math.abs(av.y)>.8)){
-    if(!(car._spinCarry>0)){car._spinDir=Math.sign(-av.y)||steerIn;car._spinTravel=0;}
-    car._spinCarry=2.25;
-  }else car._spinCarry=Math.max(0,(car._spinCarry||0)-DT);
-  // Same-direction lock or a backwards-phase steering reversal can carry
-  // the spin. Neutral steering and ordinary countersteer restore recovery.
-  if(car._spinCarry>0)car._spinTravel=(car._spinTravel||0)-av.y*DT*car._spinDir;
-  const spinPhase=(car._spinTravel||0)%(2*Math.PI);
-  const throughReverse=spinPhase>Math.PI*.45&&spinPhase<Math.PI*1.5;
-  const carryInput=steerIn!==0&&(steerIn===car._spinDir||throughReverse);
-  if(brakeIn||(!hb&&(!carryInput||(flatSpeed<1.2&&Math.abs(av.y)<.7))))car._spinCarry=0;
-  const spinTarget=(car._spinCarry>0&&(spinRequest||carryInput))?1:0;
-  car._spinBlend=moveToward(car._spinBlend||0,spinTarget,DT*(spinTarget?6:4));
-  const spinMix=car._spinBlend;
-  const intentionalSpin=spinMix>.05;
-  // Only a deliberate spin unlocks overlap of gas and hydro; normal
-  // handbrake taps keep their previous behaviour.
-  throttle=!!(input.up&&(!hb||intentionalSpin));
-  car._thr=moveToward(car._thr,throttle?1:0,DT*(throttle?7:10));
+  // Separate pressure build-up from tire relaxation. No injected handbrake torque.
+  car._thr=moveToward(car._thr,throttle,DT*(throttle>car._thr?1/pedal:6));
+  car._brakePressure=moveToward(car._brakePressure,brakePedal,DT*9);
   const thr=car._thr;
-  // A drift tune is allowed to break traction only after a driver's
-  // steering/handbrake request. A straight-line throttle press must not
-  // turn a tiny camber or lateral impulse into a self-sustaining slide.
-  const driverTurning=steerIn!==0||hb;
-  if(driverTurning){
-    car._turnGrace=.25;
-    car._driftRelease=.65;
-    car._driftCarry=driftDeg>9||car._driftCarry===true;
-    car._straightHeading=null;car._straightIntegral=0;
-  }else{
-    car._turnGrace=Math.max(0,(car._turnGrace||0)-DT);
-    car._driftRelease=Math.max(0,(car._driftRelease||0)-DT);
-    if(car._turnGrace>0&&driftDeg>9)car._driftCarry=true;
-    // Short neutral intervals are useful in a transition; never let
-    // an abandoned drift keep steering itself indefinitely.
-    if(driftDeg<6||flatSpeed<3||!car._driftRelease)car._driftCarry=false;
-  }
-  const straightMode=!driverTurning&&!car._driftCarry&&!(car._turnGrace>0)&&!intentionalSpin;
-  if(!straightMode||flatSpeed<2){
-    car._straightHeading=null;car._straightIntegral=0;
-  }else if(!Number.isFinite(car._straightHeading)||Math.abs(wrapRad(yawDeg0*D2R-car._straightHeading))>.65){
-    // Rebase after major external impacts, not to an old route or world axis.
-    car._straightHeading=yawDeg0*D2R;
-    car._straightIntegral=0;
-  }
-  let targetSteer = steerIn * steerCap;
-  {
-    // Caster self-align, now CONTINUOUS (was a hard on/off at 8 deg slip and
-    // 6.5 m/s — the nose jumped to the caster angle the moment it crossed).
-    const casterW = clamp((Math.abs(signedSlip) - 0.07) / 0.14, 0, 1)
-      * clamp((flatSpeed - 4.5) / 3.5, 0, 1);
-    if (casterW > 0) {
-      const caster = clamp(-signedSlip * 0.85, -PHYS.R_MAX_STEER, PHYS.R_MAX_STEER);
-      if (Math.abs(steerIn) < 0.1) targetSteer += (caster - targetSteer) * casterW;
-      else targetSteer = targetSteer + caster * 0.176 * casterW;
-    }
-  }
-  {
-    // Preserve useful front slip through entry and high-angle corrections,
-    // without allowing the full rack to scrub against the direction of travel.
-    const correcting = steerIn * signedSlip < 0;
-    if (correcting) targetSteer -= signedSlip * .46 * clamp((flatSpeed-4)/4,0,1);
-    const limW = clamp((flatSpeed - 4) / 4, 0, 1);
-    if (limW > 0) {
-      const aMax = correcting ? .70 : .55 - .30 * clamp((driftDeg-15)/30,0,1);
-      const lim = clamp(targetSteer, -aMax - signedSlip, aMax - signedSlip);
-      targetSteer += (lim - targetSteer) * limW;
-    }
-  }
-  // Rack: faster to swing the big lock for transitions (flicks), still
-  // progressive at crawl. Full speed by 20 m/s.
-  // Quicker rack on deliberate transitions. Keep caster recovery progressive.
-  // With neutral controls the steering rack centers. Self-alignment is
-  // still available during intentional drift carry and countersteer.
-  // During an intentional rotation, steering remains driver commanded.
-  targetSteer+=(steerIn*steerCap-targetSteer)*spinMix;
-  if(straightMode)targetSteer=0;
-  targetSteer=clamp(targetSteer,-PHYS.R_MAX_STEER,PHYS.R_MAX_STEER);
-  const rackRate = (steerIn && steerIn*car._steerCur<0 ? 9 : 4.5) + 3.5 * clamp(flatSpeed / 20, 0, 1);
-  car._steerCur = moveToward(car._steerCur, targetSteer, DT * rackRate * rack);
-  const steerA = car._steerCur;
-  car.steer = steerA * R2D;
+  steerRack(car,input,p,tune.rackRate);
+  const steerA=car._steerCur;
+  const wheelbase=mounts[2].z-mounts[0].z;
+  const sideSpeed=lv.x*rgt.x+lv.y*rgt.y+lv.z*rgt.z;
+  const sideslip=Math.atan2(sideSpeed,Math.max(4,Math.abs(fwdSpeed)));
 
   // --- suspension + tire forces ---
   // NOTE: Rapier keeps SEPARATE force and torque accumulators — resetForces
@@ -807,18 +640,18 @@ function rapierStep(car, input, p) {
   const springF = [0, 0, 0, 0];
   const grounded = [false, false, false, false];
   const contacts = [null, null, null, null];
-  const hardW = [null, null, null, null];
+
   const surfN = [null, null, null, null]; // per-wheel surface normal (author ground), null = flat
-  const loosePatch = [false,false,false,false]; // only Haruna's measured unpaved terrain
+  const loosePatch = [false,false,false,false]; // measured unpaved terrain
   
   for (let i = 0; i < 4; i++) {
     const o = mounts[i];
     const off = rotVec(o, q);
     const hw = { x: t.x + off.x, y: t.y + off.y, z: t.z + off.z };
-    hardW[i] = hw;
+
     let gh = NaN;
     let sN = null;
-    if (_groundSamplerEx) {
+    if (_groundSamplerEx || (followMap && road95.active)) {
       // Author single-layer ground (Sideways heightfield): per-wheel height
       // + smooth surface normal. Falls back to the scalar field per wheel.
       // NOTE: query coords use the CAR scale S (body meters -> world units);
@@ -836,17 +669,13 @@ function rapierStep(car, input, p) {
       } catch { sN = null; }
     }
     if(!Number.isFinite(gh))gh=groundHeightM(hw.x*S,hw.z*S);
-    // depth of the hardpoint above ground, measured along the surface
-    // normal when known (body-up otherwise). G sits on the ground directly
-    // below the hardpoint.
-    const depth = (sN ? sN.y : up.y) * (hw.y - gh);
-    // Godot-faithful: a buried hardpoint reads as NO hit (the ray starts
-    // behind the ground plane). The hull collider, not the spring, takes
-    // the hit — firing bump force here seesaw-launches the chassis.
-    // True (unclamped) compression — tracked on EVERY step so the damper
-    // velocity stays continuous across liftoff/touchdown. Resetting prev to
-    // 0 while airborne fires a (comp/DT)*damping spike (up to the 16000 N
-    // cap) on every re-touchdown, pumping the bounce.
+    // Height-only tracks use the same tangent as the hull. Project each
+    // mount onto the contact plane, including the offset on an incline.
+    if(!sN){
+      const inv=1/Math.hypot(floor.dx,1,floor.dz);
+      sN={x:-floor.dx*inv,y:inv,z:-floor.dz*inv};
+    }
+    const depth=sN.y*(hw.y-gh);
     const compRaw = PHYS.R_REST_LENGTH - (depth - wheelR);
     if (depth < 0 || depth > RAY_LEN) {
       car._curComp[i] = compRaw;
@@ -854,7 +683,7 @@ function rapierStep(car, input, p) {
       continue;
     }
     grounded[i] = true;
-    const G = { x: hw.x, y: gh, z: hw.z };
+    const G = { x: hw.x-sN.x*depth, y: hw.y-sN.y*depth, z: hw.z-sN.z*depth };
     contacts[i] = G;
     surfN[i] = sN;
     const suspLen = clamp(depth - wheelR, 0, PHYS.R_MAX_TRAVEL);
@@ -863,316 +692,198 @@ function rapierStep(car, input, p) {
     // compVel clamped: touchdown spikes otherwise cannon through the cap.
     const compVel = clamp((comp - car._prevComp[i]) / DT, -8, 8);
     car._prevComp[i] = comp;
-    // Real dampers pull both ways mid-travel. Godot's maxf(0, .) drops all
-    // rebound damping, which rectifies the damper into a bounce pump (free
-    // rise + kicked fall = net energy every cycle). Limited rebound pull
-    // kills it — BUT a drooping wheel can't pull the chassis once the strut
-    // tops out (real wheel goes airborne, force -> 0). Fade the pull to zero
-    // over the last 0.15m of droop so unloaded/banking-inside wheels go
-    // slack instead of yanking the body down into roll.
-    // Spring pushes only (no pull at full droop); damper works both ways
-    // while the wheel touches, with velocity continuous across touchdowns.
-    // Keep static ride height. Add wheel rate beyond static sag and control rebound.
-    const rate = i < 2 ? PHYS.R_FRONT_RATE : PHYS.R_REAR_RATE;
-    const damper = compVel > 0 ? PHYS.R_BUMP_DAMPING : PHYS.R_REBOUND_DAMPING;
-    let F = Math.max(0, .11 * PHYS.R_SPRING + (comp - .11) * rate) + compVel * damper;
+    const rate = (i < 2 ? PHYS.R_FRONT_RATE : PHYS.R_REAR_RATE)*massRatio*spring;
+    const damper = (compVel > 0 ? PHYS.R_BUMP_DAMPING : PHYS.R_REBOUND_DAMPING)*massRatio*Math.sqrt(spring);
+    let F = Math.max(0, staticPatch(i) + (comp - .11) * rate) + compVel * damper;
     if (suspLen < 0.06) F += (0.06 - suspLen) * PHYS.R_BUMP_STOP;
-    if (F < 0) {
-      const droopFade = clamp((PHYS.R_MAX_TRAVEL - suspLen) / 0.15, 0, 1);
-      F *= droopFade;
-    }
-    F = clamp(F, -8000, 16000);
-    springF[i] = F;
-    // Vertical (not body-up): on banking the tilted strut axes plus
-    // downhill load asymmetry fed a CONSTANT yaw moment through the
-    // horizontal spring components (left/right loads differ, so the
-    // r x F moments never cancel) — with no heading stiffness in the
-    // tire model that integrates into a steady hands-off yaw rate
-    // (~0.7 deg/s at rest, far worse loaded). Vertical springs keep
-    // identical bump/pitch/roll behavior with exactly zero yaw moment.
-    // Author-ground builds keep this VERTICAL (rapier-37 live test: pushing
-    // along the surface normal reintroduced the same ~0.7 deg/s hands-off
-    // yaw the rapier-36 fix killed — even an attitude-independent normal
-    // leaves a load-asymmetry yaw moment with no heading stiffness to trim
-    // it). Bump/pitch/roll are identical; only the yaw moment is zero.
-    _body.addForceAtPoint({ x: 0, y: F, z: 0 }, G, true);
+    springF[i]=F;
   }
-  // anti-roll bars: torsion coupling resists left/right compression
-  // DIFFERENCE. Potential V = +1/2 k (cL-cR)^2 gives body forces +up*f on
-  // the more-compressed side and -up*f on the other (f = (cL-cR)*k), which
-  // resists roll. The flipped pattern AMPLIFIES roll (negative stiffness).
-  const applyArb = (a, b) => {
-    if (grounded[a] && grounded[b]) {
-      const f = (car._curComp[a] - car._curComp[b]) * PHYS.R_ARB;
-      // Vertical, always (see spring note above — same yaw-moment reason).
-      _body.addForceAtPoint(
-        { x: 0, y: f, z: 0 }, hardW[a], true);
-      _body.addForceAtPoint(
-        { x: 0, y: -f, z: 0 }, hardW[b], true);
-    }
-  };
-  applyArb(0, 1); applyArb(2, 3);
 
-  // --- tire lateral / longitudinal forces (Godot model, SI) ---
-  // Rear looseness, 1.0 = stock Drift factor x Oversteer.
-  const loosen = clamp(((p.oversteer || DRIFT_DEFAULTS.oversteer)
-    * (p.driftFactor || DRIFT_DEFAULTS.driftFactor)) / STOCK_LOOSE, 0.25, 3);
-  // Wet pavement reduces the shared tire-force budget before cornering,
-  // braking and drive forces are split, so rain also makes wheelspin easier.
-  const weatherGrip = 1 - 0.38 * clamp(Number(p.weatherWetness) || 0, 0, 1);
-  let rearN = 0, rearU = 0;
-  let gripPreC = 1; // per-wheel pre-circle grip (hill-hold top-up reference)
-  let slipFDbg = 0, slipRDbg = 0;
-  for (let i = 0; i < 4; i++) {
-    if (!grounded[i]) continue;
-    const isFront = i < 2;
-    // Normal force, not m*g (spec rule 5): scale the friction budget by the
-    // surface pitch. Banking to 14.5 deg trims ~3% — small but systematic.
-    const wN = surfN[i];
-    // Sublinear load sensitivity preserves front bite under power.
-    const staticLoad=PHYS.R_MASS * 9.81 / 4;
-    const patchLoad=clamp(springF[i], PHYS.R_FZ_MIN, PHYS.R_FZ_MAX);
-    const Fz = staticLoad * Math.pow(patchLoad / staticLoad, .60)
-      * (wN ? clamp(wN.y, 0.85, 1) : 1);
-    const G = contacts[i];
-    // lever: contact - COM(world)
-    const com = _body.worldCom();
-    const rx = G.x - com.x, ry = G.y - com.y, rz = G.z - com.z;
-    // wheel-point velocity = linvel + angvel x r, projected into the
-    // tangent plane (spec rule 2) so downhill velocity on banking never
-    // fakes slip. Wheel axes stay yaw-frame (steering is about world Y).
-    const vx = lv.x + (av.y * rz - av.z * ry);
-    const vy = lv.y + (av.z * rx - av.x * rz);
-    const vz = lv.z + (av.x * ry - av.y * rx);
-    let vtx = vx, vtz = vz;
-    if (wN) {
-      const dn = vx * wN.x + vy * wN.y + vz * wN.z;
-      vtx = vx - wN.x * dn; vtz = vz - wN.z * dn;
-    }
-    // steered wheel frame: heading = body yaw + wheel angle (exact).
-    // Angle-kit Ackermann (matches the visual): inner wheel runs full lock,
-    // outer ~14% less so the pair doesn't scrub against itself at 60 deg.
-    // Single shared angle at big lock turns the front axle into a plow.
-    let wfx = fwd.x, wfz = fwd.z, wrx = rgt.x, wrz = rgt.z;
-    if (isFront) {
-      let sA = steerA;
-      if (sA > 0.02) { if (i !== 1) sA *= 0.86; }       // right turn: FR inner
-      else if (sA < -0.02) { if (i !== 0) sA *= 0.86; }  // left turn: FL inner
-      const y0 = yawDeg0 * D2R + sA;
-      wfx = Math.sin(y0); wfz = -Math.cos(y0);
-      wrx = Math.cos(y0); wrz = Math.sin(y0);
-    }
-    const vLong = vtx * wfx + vtz * wfz;
-    const vLat = vtx * wrx + vtz * wrz;
-    const slipArg = vLat / Math.max(Math.abs(vLong), 2.8);
-    // Rear drive/brake demand for THIS wheel (N), computed before the lateral
-    // force so the two share one friction budget (friction ellipse below).
-    const engineScale = (p.accelerationFactor || 0.2) / 0.2;
-    const brakeScale = (p.decelerationFactor || 0.1) / 0.1;
-    let engF = 0;
-    if (!isFront && throttle && (!hb||intentionalSpin)) {
-      // Taper against the STOCK top: punch is identical at every Max
-      // speed setting — the slider only moves the ceiling (cut below).
-      const sr = clamp(fwdSpeed / STOCK_TOP_MS, 0, 1);
-      // Hard overspeed cut (v2 gated throttle at vLon < top): the taper
-      // alone cannot hold back big Acceleration-slider engines, which then
-      // blow hundreds of m/s past top speed and drive nearly straight
-      // (tires cannot turn that much velocity). Stock never reaches this.
-      if (fwdSpeed < top * 7.5 * 1.15) {
-        engF = PHYS.R_ENGINE * 0.5 * (1 - 0.55 * sr * sr) * engineScale * thr * (hb?.52:1);
-      }
-    }
-    const rearBrakeF = (!isFront && brakeIn && fwdSpeed > 1.5)
-      ? PHYS.R_BRAKE * 0.36 * 0.5 * brakeScale : 0;
-    // Front bite follows the Turn slider (anchored: stock authT≈1.42 → ×1.0).
-    // More steering = more front grip = keener turn-in and bigger rotation;
-    // low tunes push wide and stay calm. Rear looseness follows the
-    // Drift/Oversteer loosen (see the traction circle below).
-    let grip;
-    if (isFront) {
-      grip = PHYS.R_GRIP_F * clamp(0.6 + 0.28 * authT, 0.5, 1.3) * (1 + .7 * (rack-1));
-    } else {
-      // Apply the tune to lateral capacity even on lift; previously the
-      // sliders only changed the power ellipse and did nothing off-throttle.
-      grip = PHYS.R_GRIP_R * clamp(Math.pow(loosen,-.14),.86,1.21);
-      // Add lateral reserve in a catch. Keep the initial flick and
-      // handbrake breakaway accessible even on a fully built car.
-      const catching = !steerIn || steerIn*signedSlip < 0;
-      if(!hb)grip *= 1 + stability * (catching ? 1 : .25);
-    }
-    // Stable front/rear cornering stiffness at neutral steering; turning
-    // immediately restores the exact existing drift tune, including grip.
-    if(straightMode)grip=isFront?Math.min(grip,1.30):Math.max(grip,1.45);
-    grip *= weatherGrip * (loosePatch[i] ? .78 : 1);
-    const spinSlide=spinMix*clamp((rawSlipDeg-20)/55,0,1);
-    grip *= 1-spinSlide*(isFront?.78:.87);
-    gripPreC = grip;
-    if (!isFront) {
-      // Handbrake: locked rears still bite sideways (they resist lateral
-      // motion while sliding straight), so the cut stays mild — the tail
-      // follows the nose and velocity comes around instead of the nose
-      // spinning without the car. Swept 0.22->0.9 headless: deep cuts swap
-      // ends, 0.9 gives the biggest no-swap velocity turn. Yaw kick comes
-      // from R_YAW_HB, not from gutting the rear.
-      if (hb) grip *= 0.9;
-      // High-angle kinetic falloff (applied BEFORE the traction circle so the
-      // circle works off the capacity that is actually left).
-      if (driftDeg > 38)
-        grip *= 1 - 0.22 * clamp((driftDeg - 38) / 35, 0, 1);
-      if (!hb) {
-        // Rear traction circle (friction ellipse). Drive + brake force and
-        // lateral force share ONE grip budget per tire: the more of it the
-        // engine eats, the less the rear can hold sideways. This replaces the
-        // old step-function "power burn" (grip x0.2..0.5 the instant throttle
-        // AND steering were both held, x2 back the instant you lifted), which
-        // made power-over a switch instead of a slider and is why the tail
-        // snapped out and snapped back. Now throttle modulates the slide
-        // continuously. Drift/Oversteer sliders scale the ellipse (looser =
-        // wheelspin sooner), and the budget is larger at a crawl so launches
-        // with some lock stay calm (old burnMix did that).
-        const capL = grip * Fz * 1.18;
-        const crawl = 1 - clamp((flatSpeed - 2) / 12, 0, 1);
-        // Bank assist: part of the rear lateral budget permanently holds the
-        // car against downhill gravity on cross-slope, so the engine must not
-        // eat it the way it does on flat ground. Lx grows with |lateral
-        // grade| (0 on flat = legacy behavior exactly). Throttle-modulation
-        // assist that only exists on banking; drift balance on flat untouched.
-        const latGrade = wN ? Math.abs(wN.x * wrx + wN.z * wrz) : 0;
-        const Lx = Math.min(3.2, PHYS.R_LONG_RATIO * clamp(Math.pow(1 / loosen, 0.7), 0.55, 1.8)
-          * (1 + 0.9 * crawl) * (1 + 2.5 * clamp(latGrade, 0, 0.3)));
-        const u = clamp((engF + rearBrakeF) / Math.max(1, capL * Lx), 0, 1);
-        rearU = Math.max(rearU, u);
-        gripPreC = grip; // pre-circle grip: hill-restore below tops up ONLY
-        // A rear axle with virtually no lateral authority under full
-        // throttle is directionally unstable even with the rack centered.
-        const cuttingFloor=straightMode?.94:PHYS.R_LAT_FLOOR;
-        grip *= Math.max(cuttingFloor, Math.sqrt(1 - u * u)); // what the circle removed
-      }
-    }
-    // Cornering stiffness. Front runs stronger now (was 4.6) so the nose
-    // can actually LEAD the rear at angle-kit lock — the old soft front
-    // washed out past ~35 deg and the driver had no way to guide the tail.
-    // The front builds force sooner; the rear is progressive as it breaks
-    // away. Both still use the same continuous tire force curve.
-    const kLat = straightMode ? (isFront?6.2:7.3) : (isFront?7.8:6.6);
-    const mu = Math.tanh(slipArg * kLat) * grip;
-    const flatMag = -mu * Fz * 1.18;
-    let Flat;
-    if (flatSpeed < 2.2 && !throttle && !hb) {
-      // low-speed lateral stop: keep a parked car parked (Godot). Lifted
-      // while the handbrake is held so hb+lock can pivot/donut at a crawl
-      // instead of glueing the car straight the moment it slows down.
-      const c = clamp(vLat * 2200, -4000, 4000);
-      Flat = { x: wrx * -c, y: 0, z: wrz * -c };
-    } else {
-      Flat = { x: wrx * flatMag, y: 0, z: wrz * flatMag };
-    }
-    // Tangent plane (spec rule 2): steering/drive/lateral forces live in the
-    // surface plane, not world-XZ. On 14.5 deg banking the correction is ~3%.
-    if (wN) {
-      const dn = Flat.x * wN.x + Flat.z * wN.z; // Flat.y is 0
-      Flat = { x: Flat.x - wN.x * dn, y: -wN.y * dn, z: Flat.z - wN.z * dn };
-    }
-    if (!isFront && wN) {
-      // Hill-hold priority: the rear traction circle above scales the WHOLE
-      // rear lateral force down under power — including the standing force
-      // that holds the car against downhill gravity. The front (never cut)
-      // then takes over hill duty, and front hill-holding force ahead of the
-      // COM yaws the car uphill into a hands-off weathervane (~30 deg down
-      // the home straight at full throttle). Top up ONLY what the circle
-      // removed (current * (pre/cut - 1)): zero at standstill (both ~0) and
-      // zero on flat (no cut), full hill share restored on banking. Bank
-      // slides still work — only the gravity component is topped back up.
-      const gR = wN.x * wrx + wN.z * wrz; // + = normal tilts right = downhill right
-      const hillW = flatSpeed > 1 ? clamp(Math.abs(gR) * 6, 0, 1) : 0;
-      const circleK = clamp(grip / Math.max(1e-6, gripPreC), 0.3, 1);
-      if (hillW > 0 && circleK < 0.999) {
-        const curUp = Flat.x * wrx + Flat.z * wrz;
-        const short = curUp * (1 / circleK - 1) * hillW;
-        Flat = { x: Flat.x + wrx * short, y: Flat.y, z: Flat.z + wrz * short };
-        const dn2 = Flat.x * wN.x + Flat.y * wN.y + Flat.z * wN.z;
-        Flat = { x: Flat.x - wN.x * dn2, y: Flat.y - wN.y * dn2, z: Flat.z - wN.z * dn2 };
-      }
-    }
-    _body.addForceAtPoint(Flat, G, true);
+  // Transfer load across each axle before resolving compressive contact.
+  // An unloaded strut cannot pull on the road or generate tire grip.
+  for (const i of [0,2]) {
+    if(!grounded[i] || !grounded[i+1])continue;
+    const antiRoll=(car._curComp[i]-car._curComp[i+1])*PHYS.R_ARB*massRatio*spring;
+    springF[i]+=antiRoll;
+    springF[i+1]-=antiRoll;
+  }
+  // Water evacuation deteriorates as contact time drops with speed.
+  const water=clamp(Number(p.weatherWetness)||0,0,1);
+  const film=water*clamp(flatSpeed/32,0,1);
+  // The front tires clear water from the tracks followed by the rears.
+  // Once sideways the rear tires run in standing water again.
+  const overlap=1-clamp(Math.abs(sideslip)*wheelbase/.24,0,1);
+  const weatherGrip=1-.095*water-.24*film;
+  // A quicker front response needs the full tire curve. Build force
+  // early, then let a large steering input scrub past the peak. Standing
+  // water softens the front and leaves a partially cleared rear path.
+  const wet=Math.sqrt(water);
+  const frontRate=12.6-2.5*wet, rearRate=(11.8-.9*wet)*tune.rearStiffness;
+  const com=_body.worldCom();
+  // The gearbox sees shaft speed. Bound the shift signal by ground
+  // travel so a stationary burnout cannot walk through all five gears.
+  const gears=[0,18,28,39,51,62.5].map(v=>v*tune.gearing);
+  const roadSpeed=Math.abs(fwdSpeed);
+  const rearSpeed=(car.treadSpeed[2]+car.treadSpeed[3])/2;
+  const shiftSpeed=clamp(rearSpeed,roadSpeed,roadSpeed*1.12);
+  while(car.gear<5 && shiftSpeed>gears[car.gear]*(.76+.075*thr))car.gear++;
+  // An upshift during wheelspin needs enough chassis speed to pull
+  // the next ratio. On corner exit allow a downshift under load only
+  // when the rear wheels also fit below the lower gear's shift point.
+  const highRev=rearSpeed>.858*gears[car.gear] && flatSpeed>.60*gears[car.gear];
+  car._highRevTime=highRev?(car._highRevTime||0)+DT:0;
+  if(car.gear<5 && car._highRevTime>=.14){
+    car.gear++;
+    car._highRevTime=0;
+  }
+  while(car.gear>1 && shiftSpeed<gears[car.gear-1]*(.47+.14*thr) &&
+      rearSpeed<gears[car.gear-1]*.82)car.gear--;
+  const gearLimit=gears[car.gear];
+  // Torque coupling between the rear wheels, equal and opposite.
+  const lockRatio=clamp((p.diffLock??45)/100,0,1);
+  const brakeBias=clamp((p.brakeBias??63)/100,.5,.8);
+  car.absActive=false;
+  const pedalBrake=car._brakePressure*PHYS.R_BRAKE*1.55*tune.brake*massRatio;
+  // Hydraulic pressure bleeds down over a few ticks after the lever
+  // is released. Wheel inertia then determines when the tire rolls again.
+  car._handPressure=hb?1:Math.max(0,(car._handPressure||0)-DT*10);
+  const handForce=car._handPressure*9500*tune.hand*massRatio;
 
-    // longitudinal: RWD engine / brakes / reverse / rolling drag
-    let Flong = 0;
-    if (!isFront) {
-      Flong += engF;
-      if (hb && flatSpeed > 1.5) {
-        const sgn = vLong >= 0 ? 1 : -1;
-        // Speed-proportional handbrake drag: strong at speed, fades to zero
-        // so it can never reverse the car. Low eBrakeDecay ("stop") bites
-        // ~18x harder than max ("ice"), which keeps icy momentum; the stock
-        // value sits mid-slider.
-        const ebN = clamp(((p.eBrakeDecay || DRIFT_DEFAULTS.eBrakeDecay) - 0.95) / 0.049, 0, 1);
-        Flong -= sgn * (1-spinMix*.90) * Math.min(9000, 150 * flatSpeed * (0.1 + 1.7 * Math.pow(1 - ebN, 2.5))) * 0.5;
-      }
-    }
-    if (brakeIn) {
-      if (car._revLatch) {
-        // Reversing: the pedal is the gas here — rear reverse drive only,
-        // fronts stay out of it.
-        if (!isFront && fwdSpeed > -Math.abs(p.maxReverseSpeed || -4) * 7.5) {
-          const revTop = Math.abs(p.maxReverseSpeed || -4) * 7.5;
-          const rt = clamp(1 - Math.pow(clamp(Math.abs(fwdSpeed) / revTop, 0, 1), 2) * 0.85, 0.15, 1);
-          Flong -= PHYS.R_ENGINE * 0.36 * rt * engineScale;
-        }
-      } else if (Math.abs(fwdSpeed) > 0.5) {
-        // Moving: brake force opposes travel, either direction (pressing brake
-        // while rolling backwards brakes — it never powers further backwards).
-        const sgn = fwdSpeed >= 0 ? 1 : -1;
-        const bias = isFront ? 0.64 : 0.36;
-        Flong -= sgn * PHYS.R_BRAKE * bias * 0.5 * brakeScale;
-      } else {
-        // HOLD: brake held at ~0 without reverse intent — static + viscous
-        // bite at every grounded wheel, clamped so it can stop the car but
-        // never push it the other way. Holds hills, kills reverse creep.
-        const holdF = -(vLong * 2000 + Math.sign(vLong) * 800);
-        const maxStop = Math.abs(vLong) * PHYS.R_MASS / DT / 4;
-        Flong += clamp(holdF, -maxStop, maxStop);
-      }
-    }
-    if(loosePatch[i]){
-      // Loose soil limits longitudinal tire bite as well as lateral grip.
-      // It is still rideable: no wall, no zeroing speed, no tune overwrite.
-      Flong=clamp(Flong,-Fz*1.45,Fz*1.45);
-      Flong-=Math.sign(vLong)*Fz*.012*clamp(Math.abs(vLong),0,1);
-    }
-    Flong -= vLong * 11 * (loosePatch[i]?1.85:clamp(p.surfaceRolling || 1, 1, 2));
-    // Apply traction at the patch. A force above the COM reverses brake dive.
-    let FlongV = { x: wfx * Flong, y: 0, z: wfz * Flong };
-    if (wN) {
-      const dn = FlongV.x * wN.x + FlongV.z * wN.z;
-      FlongV = { x: FlongV.x - wN.x * dn, y: -wN.y * dn, z: FlongV.z - wN.z * dn };
-    }
-    _body.addForceAtPoint(
-      FlongV,
-      G, true);
+  // Match clutch take-up to the chassis at launch. Fade to the loaded
+  // gear as speed builds. Changing rear grip affects contact forces only.
+  const axleRating=2*staticPatch(2)*setup.driveGrip*1.14;
+  const boost=ratedKW/baseKW;
+  const baseForce=axleRating*(.945+.115*clamp((baseKW/mass-.08)/.14,0,1))*lowTorque**.25;
+  const launchForce=Math.min(axleRating*1.036,baseForce*tune.axleTorque*boost**.18/tune.gearing**.3);
+  const couplingProgress=clamp((flatSpeed-8)/5,0,1);
 
-    if (!isFront) {
+  // Torque and peak power have different curves. The turbo kit adds
+  // midrange pull in every gear even when the power ceiling isn't reached.
+  const ratio=[0,1,.85,.82,.79,.76][car.gear];
+  const midrange=tune.axleTorque*boost**.46;
+  const rollingForce=baseForce*ratio*midrange/tune.gearing**.35;
+  const coupledForce=launchForce+(rollingForce-launchForce)*couplingProgress;
+  const rev=clamp(rearSpeed/gearLimit,0,1);
+  const curve=.94+.06*Math.min(1,rev/.48)-.8*Math.pow(Math.max(0,(rev-.64)/.36),2);
+  const powerLimit=powerW/Math.max(.735*gearLimit,15/lowTorque,Math.abs(rearSpeed));
+  const wheelForce=curve*Math.min(coupledForce,powerLimit);
+  const driveFraction=clamp((gearLimit-rearSpeed)/2,0,1);
+  const reverseFraction=clamp((tune.reverse+rearSpeed)/2,0,1);
+  // With the clutch open the engine can rev independently. Re-engaging
+  // transfers finite flywheel energy through the current gear. Only tire
+  // contact can turn that impulse into acceleration or rotation.
+  const shaftRPM=clamp(rearSpeed/gearLimit*REDLINE_RPM,IDLE_RPM,REDLINE_RPM);
+  if(car._clutchOpen && !disconnected && !hb && !brakeIn && roadSpeed>3){
+    const inertia=.35*massRatio;
+    car._flywheel=.5*inertia*(Math.PI/30)**2*Math.max(0,car.rpm**2-shaftRPM**2);
+  }
+  car._clutchOpen=disconnected;
+  if(hb||brakeIn||disconnected)car._flywheel=0;
+  const kick=Math.min(car._flywheel/(DT*Math.max(6,Math.abs(rearSpeed))),axleRating*1.4);
+  car._flywheel=Math.max(0,car._flywheel-kick*DT*Math.max(6,Math.abs(rearSpeed)));
+  const torque=disconnected ? 0 : (wheelForce*thr+kick)*driveFraction;
+  // Clutch-pack LSD. A small preload on coast, more coupling under
+  // drive. Opposite signs keep total delivered axle torque unchanged.
+  const limitDiff=lockRatio*(560*massRatio+.44*torque);
+  const diff=clamp((90+lockRatio*340)*(car.treadSpeed[3]-car.treadSpeed[2]),-limitDiff,limitDiff);
+  let rearN=0,rearU=0,slipFDbg=0,slipRDbg=0;
+  car.driveKW=0;
+  car.rearSlipSpeed=0;
+  for(let i=0;i<4;i++){
+    const isFront=i<2;
+    const load=springF[i]=clamp(springF[i],0,16000*massRatio);
+    grounded[i]=load>0;
+    const G=contacts[i]||com;
+    const normal=surfN[i]||{x:0,y:1,z:0};
+    const {x:nx,y:ny,z:nz}=normal;
+    if(load)_body.addForceAtPoint({x:nx*load,y:ny*load,z:nz*load},G,true);
+    // Build an orthonormal wheel basis in the local road plane.
+    const outer=(i===0 && steerA>0)||(i===1 && steerA<0);
+    const steer=isFront?(outer?car.outerSteer*D2R:steerA):0;
+    const c=Math.cos(steer),s=Math.sin(steer);
+    let fx=c*fwd.x+s*rgt.x,fy=c*fwd.y+s*rgt.y,fz=c*fwd.z+s*rgt.z;
+    const dot=fx*nx+fy*ny+fz*nz;
+    fx-=dot*nx;fy-=dot*ny;fz-=dot*nz;
+    const norm=Math.hypot(fx,fy,fz)||1;
+    fx/=norm;fy/=norm;fz/=norm;
+    const rx=fy*nz-fz*ny,ry=fz*nx-fx*nz,rz=fx*ny-fy*nx;
+    const dx=G.x-com.x,dy=G.y-com.y,dz=G.z-com.z;
+    const vx=lv.x+av.y*dz-av.z*dy,vy=lv.y+av.z*dx-av.x*dz,vz=lv.z+av.x*dy-av.y*dx;
+    const longitudinal=vx*fx+vy*fy+vz*fz;
+    const lateral=vx*rx+vy*ry+vz*rz;
+    const speed=Math.max(2.2,Math.abs(longitudinal));
+    const alpha=Math.atan2(lateral,speed);
+    const relaxation=(isFront?.20:.36)*Math.sqrt(setup.recovery/.155);
+    car._slip[i]=load?car._slip[i]+(alpha-car._slip[i])*
+      (1-Math.exp(-DT*Math.max(10,flatSpeed)/relaxation)):0;
+
+    // The shared friction curve peaks then falls toward sliding friction.
+    // Wheel inertia is expressed as equivalent tread mass I / radius².
+    const inertia=((isFront?1.25:1.4)*massRatio+(!isFront&&!hb?1.4:0))/(wheelR*wheelR);
+    const grip=load*Math.pow(Math.max(.25,load/staticPatch(i)),-.10)
+      *(weatherGrip+(isFront?0:.16*film*overlap))*(loosePatch[i]?.64:1);
+    // The rear adjustment changes cornering bite more than tread
+    // traction. Water still reduces total grip through weatherGrip.
+    const capX=grip*setup.driveGrip*(isFront?1:(1.30+.22*film)*Math.sqrt(tune.rearGrip));
+    const capY=grip*(isFront?PHYS.R_GRIP_F*setup.frontBite*(1-.127*wet):
+      PHYS.R_GRIP_R*bite*tune.rearGrip*(1+.09*water+.135*film));
+    const sy=-Math.tan(car._slip[i])*(isFront?frontRate:rearRate);
+    const service=car._revLatch?0:pedalBrake*.5*(isFront?brakeBias:1-brakeBias);
+    const abs=service>0 && p.abs!==0 && Math.abs(longitudinal)>2.5 && (isFront||!handForce);
+    let valve=abs?car._valves[i]:1;
+    const lever=isFront?0:handForce;
+    // Combined braking and cornering leave less longitudinal capacity.
+    // Work from measured patch slip, never the vehicle's heading.
+    const targetSlip=.117-.054*clamp(Math.abs(sy)/1.65,0,1);
+    const coupling=isFront?0:(i===2?diff:-diff);
+    const reverse=!isFront && car._revLatch && brakeIn;
+    const throttleForce=isFront||hb||reverse?0:torque*.5;
+    const drive=reverse?-brakePedal*Math.min(powerW/45,.42*axleRating)*reverseFraction:throttleForce;
+    const engineBrake=isFront||hb||reverse||disconnected?0:(1-thr)*(.012*mass*9.81+5*Math.abs(rearSpeed));
+    let tread=car.treadSpeed[i],longForce=0,latForce=0;
+    // Integrate the fast wheel mode separately from the 60 Hz chassis.
+    // Shorter steps when an outside tire is heavily loaded at low speed.
+    const steps=clamp(Math.ceil(DT*capX*19/(speed*inertia)),4,64);
+    const tick=DT/steps/inertia;
+    // Combined slip in the wheel frame. The same curve applies at all
+    // rack angles and in both directions of travel. Tread speed and
+    // contact velocity determine how much friction remains for cornering.
+    const falloff=.16+.04*wet;
+    for(let j=0;j<steps;j++){
+      // A spinning tire sweeps its footprint faster. A locked tire
+      // slides in the direction of travel, with no cornering stiffness.
+      const rolling=Math.max(speed,Math.abs(tread));
+      const sx=16*(tread-longitudinal)/rolling;
+      if(abs){
+        const brakingSlip=1-tread/longitudinal;
+        const rate=brakingSlip>targetSlip+.01?-32:brakingSlip<targetSlip-.01?9:0;
+        valve=clamp(valve+rate*DT/steps,0,1);
+      }
+      const brake=service*valve+lever;
+      const lateralSlip=sy*speed/rolling;
+      const slip=Math.hypot(sx,lateralSlip);
+      const gain=slip<1e-6?1:Math.tanh(slip)/slip*
+        (1-falloff*slip*slip/(16+slip*slip));
+      const traction=capX*sx*gain;
+      longForce+=traction/steps;
+      latForce+=capY*lateralSlip*gain/steps;
+      tread=moveToward(tread+(coupling+drive-traction)*tick,0,(brake+engineBrake)*tick);
+    }
+    car._valves[i]=valve;
+    if(valve<.97)car.absActive=true;
+    car.treadSpeed[i]=tread;
+    if(!load)continue;
+    const rolling=loosePatch[i]?.044:.012*clamp(p.surfaceRolling||1,1,2);
+    longForce-=rolling*load*clamp(longitudinal,-1,1);
+    _body.addForceAtPoint({x:fx*longForce+rx*latForce,
+      y:fy*longForce+ry*latForce,z:fz*longForce+rz*latForce},G,true);
+    if(!isFront){
       rearN++;
-      slipRDbg = slipArg;
-    } else {
-      slipFDbg = slipArg;
-    }
-  }
-
-  // Bounded neutral stability: never set position, rotation or velocity.
-  // Counteract terrain/traction yaw only while all controls are neutral
-  // (throttle and service brake are allowed) and tires touch the road.
-  // The hold target is the driver's own heading, never the track direction.
-  if(straightMode&&flatSpeed>2&&Number.isFinite(car._straightHeading)&&grounded.filter(Boolean).length>=3){
-    const heading=car._straightHeading;
-    const err=wrapRad(yawDeg0*D2R-heading);
-    car._straightIntegral=clamp((car._straightIntegral||0)+err*DT,-.3,.3);
-    const yawTorque=clamp(12000*err+6500*car._straightIntegral-5200*av.y,-4800,4800);
-    _body.addTorque({x:0,y:yawTorque,z:0},true);
-    const rx=Math.cos(heading),rz=Math.sin(heading);
-    const side=lv.x*rx+lv.z*rz;
-    const lateral=clamp(-PHYS.R_MASS*2.4*side,-2800,2800);
-    _body.addForce({x:rx*lateral,y:0,z:rz*lateral},true);
+      car.rearSlipSpeed=Math.max(car.rearSlipSpeed,Math.hypot(tread-longitudinal,lateral));
+      slipRDbg=car._slip[i];
+      rearU=Math.max(rearU,clamp((tread-longitudinal)/speed-.08,0,1));
+      car.driveKW+=drive*rearSpeed/1000;
+    }else slipFDbg=car._slip[i];
   }
 
   // aero drag (central)
@@ -1180,116 +891,6 @@ function rapierStep(car, input, p) {
     const D = PHYS.R_AERO * flatSpeed * flatSpeed;
     const il = 1 / (flatSpeed || 1);
     _body.addForce({ x: -lv.x * il * D, y: 0, z: -lv.z * il * D }, true);
-  }
-  // handbrake yaw bite + excess-drift stabilizer + drift yaw damping (Godot)
-  // handbrake yaw bite: +steer (right) must yaw the nose right
-  // (heading+ <=> negative torque about +Y). Reaches down to 4 m/s so taps
-  // stay useful as the car slows mid-corner.
-  if(hb && flatSpeed>4 && Math.abs(steerIn)>.15 && grounded.some(Boolean)){
-    _body.addTorque({x:0,y:-steerIn*PHYS.R_YAW_HB*(1-spinMix),z:0},true);
-  }
-  if(intentionalSpin && !brakeIn && carryInput && grounded.filter(Boolean).length>=2){
-    const rotating=-av.y*car._spinDir;
-    // While the hydro is held, sustain the requested rotation, with a
-    // speed gate so releasing the controls cannot start a stationary spin.
-    // On release, only support existing angular momentum in the reverse
-    // phase; never force the car toward a predetermined heading.
-    const holdGain=hb?1.9*clamp(flatSpeed/4+Math.max(0,rotating)*.35,0,1):0;
-    const carryGain=!hb && throughReverse && rawSlipDeg>65 && rotating>.35
-      ?.85*clamp(rotating/.8,0,1):0;
-    _body.addTorque({x:0,y:-car._spinDir*PHYS.R_YAW_HB*spinMix*(holdGain+carryGain),z:0},true);
-  }
-  if (spinMix<1 && driftDeg > PHYS.R_YAW_EXCESS_DEG && flatSpeed > 6) {
-    // Excess-drift stabilizer: was kicking in at 34 deg and fighting the
-    // driver just when the angle kit gets working (40-50 deg holds).
-    // Leave normal angles alone; progressively catch extreme slip before
-    // the more responsive front axle can rotate the car past recovery.
-    const ex = clamp((driftDeg - PHYS.R_YAW_EXCESS_DEG) / 20, 0, 1);
-    _body.addTorque({ x: 0, y: Math.sign(signedSlip || 1) * ex * (1-spinMix) * PHYS.R_YAW_EXCESS * (1 + 1.75 * clamp((driftDeg - 48) / 20, 0, 1)), z: 0 }, true);
-  }
-  {
-    // Drift yaw damping: checks the yaw rate in big slides so the tail swings
-    // instead of swapping ends. Smooth ramp over 10..22 deg (no hard switch,
-    // so crossing the threshold doesn't kick the yaw). Applies WITH the
-    // handbrake too — without it, e-brake taps spun freely and every
-    // correction ended backwards. Softened (was 2600) so front inputs bite
-    // faster at angle instead of getting damped out.
-    const yd = clamp((driftDeg - 10) / 12, 0, 1);
-    if (yd > 0 && spinMix<1) {
-      _body.addTorque({ x: 0, y: -av.y * PHYS.R_YAW_DAMP * yd * (1-spinMix) * (1 + stability), z: 0 }, true);
-    }
-  }
-  {
-    // Bank stability (Sideways velodrome): on cross-slope the body-fixed RWD
-    // thrust plus the crab angle needed to hold the hill form a weathervane
-    // loop — full throttle with locked steering slowly rotates the car
-    // (coast holds heading fine; only thrust drives it), until the tail is
-    // downhill and the driver is in the wall. Extra yaw-RATE damping
-    // proportional to |rear lateral grade| x throttle kills the slow growth:
-    // zero on flat (identical feel), never touches drift ANGLE (a held slide
-    // has ~zero yaw rate), transitions only slightly calmer on banks.
-    let bankGrade = 0;
-    try {
-      const n2 = surfN[2], n3 = surfN[3];
-      if (n2 || n3) {
-        const nx = ((n2 ? n2.x : 0) + (n3 ? n3.x : 0)) / 2;
-        const nz = ((n2 ? n2.z : 0) + (n3 ? n3.z : 0)) / 2;
-        const rl = Math.hypot(rgt.x, rgt.z) || 1;
-        bankGrade = Math.abs(nx * rgt.x / rl + nz * rgt.z / rl);
-      }
-    } catch { bankGrade = 0; }
-    if (bankGrade > 0.02 && thr > 0.05) {
-      _body.addTorque(
-        { x: 0, y: -av.y * 6000 * Math.min(0.3, bankGrade) * thr * (1-spinMix), z: 0 }, true);
-    }
-  }
-  {
-    // Attitude hold: stiff PD on body pitch (about the body-right axis) and
-    // roll (about the body-forward axis) toward the TERRAIN plane, not world
-    // level. The old level target fought banked ground (notably the Sideways
-    // camber): springs pushed the body to lie on the slope while this spring
-    // stood it upright, unloading the uphill wheels until the tail snapped
-    // at the slightest steering — the track drove like an ice rink. Now the
-    // hold keeps the body composed AND planted on whatever grade is under
-    // it. Sign convention — pitch p = asin(F.up) is + nose-up, and +torque
-    // about +X noses up, so the pitch torque is plain -KP*p-KD*w. Roll
-    // r = asin(X.up) is + when the RIGHT side is up, and +torque about +F
-    // (forward) pushes the right side back down, so the roll torque is
-    // +KP*r-KD*w. Yaw is untouched: the drift balance, spin recovery and
-    // steering feel are identical — only the body can no longer stand up,
-    // flop over, or fight the banking.
-    const target=bodyBasis(aligned(floor,yawFromBasis(bodyBasis(q))));
-    const tk=1-Math.exp(-DT*14);
-    car._terrP+=(Math.asin(clamp(target.fy,-1,1))-car._terrP)*tk;
-    car._terrR+=(Math.asin(clamp(target.ry,-1,1))-car._terrR)*tk;
-    const pitch0 = Math.asin(clamp(fwd.y, -1, 1)) - car._terrP;
-    const roll0 = Math.asin(clamp(rgt.y, -1, 1)) - car._terrR;
-    const wPitch = av.x * rgt.x + av.y * rgt.y + av.z * rgt.z;
-    const wRoll = av.x * fwd.x + av.y * fwd.y + av.z * fwd.z;
-    let tP = -(pitch0 * PHYS.R_ATT_P_KP + wPitch * PHYS.R_ATT_P_KD);
-    let tR = roll0 * PHYS.R_ATT_R_KP - wRoll * PHYS.R_ATT_R_KD;
-    tP = clamp(tP, -PHYS.R_ATT_MAX, PHYS.R_ATT_MAX);
-    tR = clamp(tR, -PHYS.R_ATT_MAX, PHYS.R_ATT_MAX);
-    // Airborne (spec rule 3): with no wheel on the ground there is no snap
-    // and no tire force — gravity only. The hold stays parked too.
-    const anyGrounded = grounded[0] || grounded[1] || grounded[2] || grounded[3];
-    if ((tP !== 0 || tR !== 0) && anyGrounded) {
-      // Yaw-free projection: torque about the tilted body axes carries a
-      // world-Y component on banking (rgt.y/fwd.y != 0) that yaws the car
-      // hands-off. Project both axes onto the horizontal plane (re-scaled
-      // to preserve loop gain) so the hold corrects pitch/roll only.
-      const rHx = rgt.x, rHz = rgt.z;
-      const fHx = fwd.x, fHz = fwd.z;
-      const rH2 = rHx * rHx + rHz * rHz;
-      const fH2 = fHx * fHx + fHz * fHz;
-      const rS = rH2 > 1e-4 ? tP / rH2 : 0;
-      const fS = fH2 > 1e-4 ? tR / fH2 : 0;
-      _body.addTorque({
-        x: rHx * rS + fHx * fS,
-        y: 0,
-        z: rHz * rS + fHz * fS,
-      }, true);
-    }
   }
   _world.step();
   if(followMap && road95.active){
@@ -1337,15 +938,19 @@ function rapierStep(car, input, p) {
     const nvx = car.xSpeed, nvn = car.ySpeed;
     const vh = Math.atan2(nvx, nvn) * R2D;
     drift = wrapDeg(yawDeg - vh);
+    // Retain nose-relative slip for spin scoring even as the HUD switches
+    // to a tail-relative reading when the car travels backwards.
+    car.headingSlip=drift;
     if (fLon < -0.5) drift = wrapDeg(drift + 180);
   } else {
+    car.headingSlip=0;
     drift = (car.driftAngle || 0) * 0.9;
   }
   car.driftAngle = drift;
+  const driftDeg=Math.abs(drift);
   car.angle = yawDeg - drift;
   // yaw rate from the true body rotation (finite difference, deg/step).
-  let yr = wrapDeg(yawDeg - car._lastYaw);
-  if (Math.abs(yr) > 30) yr = clamp(yr, -30, 30);
+  const yr = wrapDeg(yawDeg - car._lastYaw);
   car.yawRate = yr;
   car.yaw = yawDeg;
   car.angularVelocity = yr;
@@ -1354,12 +959,14 @@ function rapierStep(car, input, p) {
   // smoothed accel signals for the lean visuals.
   const fTot = springF[0] + springF[1] + springF[2] + springF[3];
   if (fTot > 1) {
-    car.loadF = clamp((springF[0] + springF[1]) / fTot, 0.3, 0.7);
-    car.loadR = clamp((springF[2] + springF[3]) / fTot, 0.3, 0.7);
+    car.loadF = (springF[0] + springF[1]) / fTot;
+    car.loadR = 1-car.loadF;
   }
-  const axG = (fLon - (car._lastFLon || 0)) / DT / 9.81; // longitudinal g
-  car._lastFLon = fLon;
-  const latG = (-av2.y * fLon) / 9.81; // yaw-rate x speed lateral g
+  // Differentiate the world velocity before projecting. Rotating the
+  // chassis through a drift alone must not register as braking.
+  const gx=(lv2.x-lv.x)/(9.81*DT), gz=(lv2.z-lv.z)/(9.81*DT);
+  const axG=gx*fwd.x+gz*fwd.z;
+  const latG=gx*rgt.x+gz*rgt.z;
   car.sAx += (clamp(axG, -1.5, 1.5) - car.sAx) * (1 - Math.exp(-1 / 5));
   car.sAy += (clamp(latG, -1.5, 1.5) - car.sAy) * (1 - Math.exp(-1 / 5));
 
@@ -1374,7 +981,7 @@ function rapierStep(car, input, p) {
   // Keep the complete attitude separate from capped legacy HUD values.
   // Visual tires are seated at zero, so remove the measured tire radius offset.
   car.pose={pitch,roll:Math.atan2(B2.ry,B2.uy),
-    height:t2.y*_groundScale-(_wheelRadiusM-PHYS.R_WHEEL_RADIUS)*S,
+    height:(t2.y-(_wheelRadiusM-PHYS.R_WHEEL_RADIUS))*_groundScale,
     vy:lv2.y*_groundScale, scale:S, grounded:grounded.slice(), travel:car._curComp.map((v,i)=>
       grounded[i]?clamp(v-.11,-.13,.13):-.13)};
   // corner + slip debug (susp normalized from real spring compression)
@@ -1384,22 +991,30 @@ function rapierStep(car, input, p) {
   }
   car.slipF = slipFDbg * R2D;
   car.slipR = slipRDbg * R2D;
-  car.wheelSpin = rearU; // rear traction-circle use 0..1 (render: wheelspin)
+  car.wheelSpin = rearU; // powered rear slip for wheel animation, 0..1
 
-  // gearbox / rpm sim (Godot, for HUD + engine audio evolution)
-  const gearSpeeds = [0, 11, 19, 28, 37, 48];
-  const absFwd = Math.abs(fLon);
-  let ng = 1;
-  for (let g = 1; g < 6; g++) if (absFwd >= gearSpeeds[g - 1] * 0.85) ng = g;
-  car.gear = ng;
-  const lowS = gearSpeeds[ng - 1] * 0.72, highS = gearSpeeds[ng];
-  const gr = clamp((absFwd - lowS) / Math.max(highS - lowS, 1), 0.05, 1);
-  const wob = throttle && gr > 0.94 ? -260 * (0.5 + 0.5 * Math.sin(Date.now() * 0.045)) : 0;
-  const tgt = clamp(1500 + gr * 5800 + (throttle ? 650 : 0) + (driftDeg > 12 && throttle ? 1600 : 0) + wob, 1400, 7900);
-  const slew = (tgt > car.rpm ? 11500 : 7200) * DT;
-  car.rpm = moveToward(car.rpm, tgt, slew);
+  // Use the same axle speed, gear and torque cut for pitch and exhaust.
+  // The clutch holds modest launch revs until the axle takes up the load.
+  const backing=car._revLatch && brakeIn;
+  const revs=Math.max(0,backing ? -rearSpeed/tune.reverse : rearSpeed/gearLimit);
+  const fraction=backing ? reverseFraction : driveFraction;
+  car.enginePedal=hb ? 0 : backing ? brakePedal : throttle;
+  // Throttle position and exhaust load diverge under clutch slip.
+  // Blend combustion demand with transmitted power, including on lift.
+  const work=clamp(car.driveKW*1000/Math.max(1,powerW),0,1);
+  car.engineLoad=hb ? 0 : backing ? car._brakePressure*fraction :
+    .78*thr*fraction+.22*work;
+  const takeup=clamp(1-roadSpeed/5,0,1);
+  const floorRpm=IDLE_RPM+(hb?0:(450+650*takeup)*(backing?car._brakePressure:thr)*fraction);
+  const tgt=clamp(REDLINE_RPM*revs,floorRpm,REDLINE_RPM);
+  // Engine braking and the ratio change should be audible immediately
+  // after a lift. Slew the motor once, upstream of both sound and tach.
+  const slew=(tgt>car.rpm ? 11500 : throttle<.08 || car.rpm-tgt>950 ? 11200 : 8400)*DT;
+  car.rpm=disconnected ?
+    moveToward(car.rpm,IDLE_RPM+(REDLINE_RPM-IDLE_RPM)*thr,DT*(thr>.2?12400:5100)) :
+    moveToward(car.rpm,tgt,slew);
+  car.limiting=car.enginePedal>.05 && fraction===0 && car.rpm>=REDLINE_RPM;
 
-  car.spinAssist=spinMix;
   car.isDrifting = flatSpeed >= 7 && driftDeg >= 12.5 && rearN > 0;
   car.driftAngleDeg = driftDeg;
 
@@ -1409,9 +1024,10 @@ function rapierStep(car, input, p) {
 }
 
 // ---------------- legacy v2 fallback (offline only) ----------------
-// Verbatim heavy-RWD momentum model (Nov 2026). Used only when the Rapier
+// Reduced momentum model. Used only when the Rapier
 // WASM module cannot load; keeps the game drivable with the same contract.
 function legacyStep(car, input, p) {
+  const setup=p.chassis||stockChassis;
   ensureV2(car);
   const C = PHYS;
   // The fallback model is authored in the default 8u/m scale. Convert its
@@ -1429,20 +1045,14 @@ function legacyStep(car, input, p) {
   const spd = Math.hypot(vx, vn);
   const grip01 = clamp(Math.abs(vLon) / top, 0, 1);
   const sgn = vLon < -0.05 ? -1 : 1;
-  const steerIn = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  const authority = (0.75 + 0.25 * clamp((p.turnFactor || 0.24) / 0.24, 0.2, 2.4)) * (1 + (p.steeringBoost || 0));
-  const maxSteer = clamp(60 - 35 * grip01, 10, 60) * authority;
-  const steerTgt = steerIn * maxSteer;
-  const steerTc = (steerTgt !== 0 ? C.STEER_T_A : C.STEER_T_R) * 60;
-  car.steer += (steerTgt - car.steer) * (1 - Math.exp(-1 / Math.max(1, steerTc)));
-  car.isTurning = steerIn !== 0;
+  const steerIn=steerRack(car,input,p,setupValues(p).rackRate);
   const throttle = input.up && !input.eBrake;
-  const engine = (p.accelerationFactor || 0.2) * 0.62;
+  const engine = (p.accelerationFactor || 0.2) * .62 * (p.wheelKW??180)/180 * PHYS.R_MASS/setup.mass;
   const taper = clamp(1 - Math.pow(clamp(vLon / top, -1, 1), 2) * 0.85, 0.18, 1);
   const launch = vLon < 0 ? 1 : clamp(0.65 + 0.35 * Math.min(1, Math.abs(vLon) / 1.5), 0.65, 1);
   let Fx = 0, FxR = 0;
   if (throttle && vLon < top) {
-    const e = engine * taper * launch * (vLon < 0 ? 1.6 : 1);
+    const e = engine * (1+(setup.lowTorque-1)*(1-grip01)) * taper * launch * (vLon < 0 ? 1.6 : 1);
     Fx += e; FxR += e;
   }
   if (input.down) {
@@ -1474,8 +1084,8 @@ function legacyStep(car, input, p) {
   car.sAy += (ayRaw - car.sAy) * kL;
   const longShift = clamp(car.sAx * C.LOAD_K * 1.2, -0.2, 0.2);
   const latShift = clamp(car.sAy * C.LOAD_K * 1.2, -0.2, 0.2);
-  const loadF = clamp(0.5 - longShift, 0.3, 0.7);
-  const loadR = clamp(0.5 + longShift, 0.3, 0.7);
+  const loadF = clamp(setup.front - longShift, 0.3, 0.7);
+  const loadR = clamp(1-setup.front + longShift, 0.3, 0.7);
   car.loadF = loadF; car.loadR = loadR;
   const loosen = clamp(((p.oversteer || 1) * (p.driftFactor || 1.4)) / 1.4, 0.3, 3) / (1 + (p.stabilityBoost || 0));
   const hb = !!input.eBrake;
@@ -1499,7 +1109,7 @@ function legacyStep(car, input, p) {
   const satF = clamp((Math.abs(alphaF) - 0.14) / 0.30, 0, 1);
   const satR = clamp((Math.abs(alphaR) - 0.14) / 0.30, 0, 1);
   const weatherGrip = 1 - 0.38 * clamp(Number(p.weatherWetness) || 0, 0, 1);
-  let kRear = C.K_REAR * weatherGrip * (1 - burn) * (1 - brakeLoose) * (1 - 0.35 * satR)
+  let kRear = C.K_REAR * setup.bite * weatherGrip * (1 - burn) * (1 - brakeLoose) * (1 - 0.35 * satR)
     * (0.75 + 0.5 * loadR / 0.5) * overK;
   if (hb) {
     const ebNorm = clamp(((p.eBrakeDecay || 0.995) - 0.9) / 0.099, 0, 1);
@@ -1510,12 +1120,9 @@ function legacyStep(car, input, p) {
   const L = a + b, V = Math.abs(vLon);
   let yawTgt = (V > 0.05) ? (steerRad * vLon) / (L + Ku * vLon * vLon) * R2D : 0;
   if (hb && steerIn !== 0) yawTgt *= 1.5;
-  const yawCap = C.YAW_TGT_MAX * clamp((p.turnFactor || 0.24) / 0.24, 0.7, 1.9);
-  yawTgt = clamp(yawTgt, -yawCap, yawCap);
-  const tau = (steerIn !== 0 ? 0.14 : 0.28) * 60;
+  const tau = (steerIn !== 0 ? 0.14 : 0.28) * 60 * (setup.yawRadius/1.32)**2;
   car.yawRate += (yawTgt - car.yawRate) * (1 - Math.exp(-1 / tau));
   car.yawRate *= (1 - C.YAW_DAMP);
-  car.yawRate = clamp(car.yawRate, -C.YAW_MAX, C.YAW_MAX);
   car.yaw = wrapDeg(car.yaw + car.yawRate);
   const yaw2 = car.yaw * D2R;
   const fx2 = Math.sin(yaw2), fn2 = Math.cos(yaw2);
@@ -1553,18 +1160,15 @@ function legacyStep(car, input, p) {
     drift = wrapDeg(car.yaw - velH);
     if (fLon2 < -0.5) drift = wrapDeg(drift + 180);
   } else {
+    car.headingSlip=0;
     drift = (car.driftAngle || 0) * 0.9;
   }
-  if (steerIn === 0) {
-    car.yawRate *= 0.99;
-    drift *= throttle ? 0.99 : 0.985;
-  } else if (!throttle) drift *= 0.995;
   car.driftAngle = drift;
   car.angle = car.yaw - drift;
   car.angularVelocity = car.yawRate;
   const kC = 1 - Math.exp(-(1 / 60) / C.SUSP_T_C);
   const kR = 1 - Math.exp(-(1 / 60) / C.SUSP_T_R);
-  const pitchTgt = clamp(car.sAx * 0.4, -C.PITCH_MAX, C.PITCH_MAX);
+  const pitchTgt = clamp(car.sAx * .10 / setup.spring, -.021, .021);
   const rollTgt = clamp(-car.sAy * 0.35, -C.ROLL_MAX, C.ROLL_MAX);
   const pk = Math.abs(pitchTgt) > Math.abs(car.bodyPitch) ? kC : kR;
   const rk = Math.abs(rollTgt) > Math.abs(car.bodyRoll) ? kC : kR;
@@ -1587,14 +1191,7 @@ function legacyStep(car, input, p) {
 // One fixed-timestep physics step. Mutates `car` in place.
 export function stepCar(car, input, p) {
   if (_rapierReady && _body && _world) {
-    try {
-      rapierStep(car, input, p);
-      return;
-    } catch (e) {
-      console.warn('[physics] rapier step failed, legacy once', e);
-      _rapierReady = false;
-      _rapierFailed = true;
-    }
+    return rapierStep(car, input, p);
   }
   car.pose=null;
   legacyStep(car, input, p);

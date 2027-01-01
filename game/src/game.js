@@ -1,10 +1,27 @@
+// Keep keyboard and touch state separate from analog controls so unplugging
+// a controller releases every axis on the next frame.
+export function driveInput(keys, pads){
+  for(const pad of pads||[]){
+    if(!pad || pad.mapping!=='standard'||!pad.connected)continue;
+    const raw=pad.axes[0]||0;
+    const axis=Math.sign(raw)*Math.max(0,(Math.abs(raw)-.07)/.93);
+    const trigger=i=>Math.max(0,((pad.buttons[i]?.value||0)-.025)/.975);
+    const gas=trigger(7),brake=trigger(6),hand=pad.buttons[0]?.pressed;
+    const clutch=pad.buttons[4]?.pressed;
+    if(!axis&&!gas&&!brake&&!hand&&!clutch)continue;
+    return {...keys,steering:keys.left||keys.right?undefined:axis,
+      up:keys.up||gas,down:keys.down||brake,eBrake:keys.eBrake||hand,clutch:keys.clutch||clutch};
+  }
+  return keys;
+}
+
 import {modes,countSkill,countBank} from './championship.js';
 import { rewardBank, turboLevel } from './progression.js';
 import { stepCar, makeCar, DRIFT_DEFAULTS, rearWheelEffectPoints } from './physics.js';
 import { DriftScore, normalizeZone } from './scoring.js';
 import { medalFor } from './missions.js';
 import { captureRenderPose } from './motion95.js';
-import { isHarunaTrack, looseSurfaceAt } from './ground95.js';
+import { looseSurfaceAt } from './ground95.js';
 
 export const WORLD = 4096;
 const MAP_RES = 2048;
@@ -46,7 +63,11 @@ export class Game {
     this.miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
     this.sheet = sheetImg; this.sprites = sprites; this.carImg = carImg;
     this.audio = audio;
-    this.input = { up: false, down: false, left: false, right: false, eBrake: false };
+    this.input = { up: false, down: false, left: false, right: false, eBrake: false, clutch: false };
+    this.edges=[];
+    this.frameTimes=new Float32Array(300);
+    this.frameTicks=new Uint8Array(300);
+    this.frameCount=0;
     this.params = { ...DRIFT_DEFAULTS, zoom: 0.55 };
     this.car = makeCar(WORLD / 2, WORLD / 2);
     this.score = new DriftScore(this.params.maxSpeed);
@@ -97,6 +118,11 @@ export class Game {
     this._loop = this._loop.bind(this);
     this.resize = this.resize.bind(this);
     window.addEventListener('resize', this.resize);
+    document.addEventListener?.('visibilitychange', () => {
+      // A background tab may receive no animation callbacks at all.
+      this.last = performance.now();
+      this.clearControls();
+    });
     this.resize();
   }
   resize() {
@@ -883,7 +909,44 @@ export class Game {
     }
     return hit;
   }
+  clearControls(){
+    this.edges.length=0;
+    for(const key in this.input)this.input[key]=false;
+  }
+  setControl(key,value,time=performance.now()){
+    if(this.input[key]===value)return;
+    if(this.running && !this.paused && !this.finished && this.countdown===null){
+      // A press and release can both land between two render callbacks.
+      // Queue each edge on the same clock as requestAnimationFrame.
+      if(!Number.isFinite(time)||time>1e12)time=performance.now();
+      if(!this.edges.length)this.tickKeys={...this.input};
+      this.edges.push({key,value,time});
+    }
+    this.input[key]=value;
+  }
+  keysAt(end){
+    if(!this.edges.length)return this.input;
+    const keys=this.tickKeys;
+    let pressed;
+    while(this.edges.length && this.edges[0].time<=end+1e-5){
+      const {key,value}=this.edges.shift();
+      keys[key]=value;
+      if(value)(pressed??={})[key]=true;
+    }
+    // A tap shorter than one physics tick is still one deliberate press.
+    return pressed?{...keys,...pressed}:keys;
+  }
+  frameStats(){
+    const count=Math.min(this.frameTimes.length,this.frameCount);
+    if(!count)return null;
+    const times=this.frameTimes.slice(0,count).sort();
+    const elapsed=times.reduce((a,b)=>a+b,0);
+    const ticks=this.frameTicks.subarray(0,count).reduce((a,b)=>a+b,0);
+    return {count,fps:1000*count/elapsed,p95:times[Math.ceil(count*.95)-1],
+      simRate:1000*ticks/(60*elapsed)};
+  }
   resetCar(recover = false) {
+    this.edges.length=0;
     this.sparkContact = null;
     this.nextSparkStep = 0;
     const s = this.startPose;
@@ -940,12 +1003,13 @@ export class Game {
     // Fresh spawn: clear both render snapshots, never interpolate from the old car.
     this.renderPose = captureRenderPose(this.car);
     this.prevPose = this.renderPose;
-    // the drivetrain sim is a dyno, not the road: a placed car goes back to
-    // 1st at idle, so a parked rev can't strand the next launch in 6th.
+    // Release the old engine layers and turbo spool on respawn.
     try { if (this.audio && this.audio.car) this.audio.car.resetSim(); this.audio?.onboard?.interruptSpool(); } catch {}
     if (this.onHud) this.onHud(this.hudSnap(), this.car, 60);
   }
   start(mode = 'freeroam') {
+    this.frameCount=0;
+    this.clearControls();
     this.mode = mode;
     this.elapsed=0;this.runCredits=0;this.finished=false;this.wallCd=0;
     this.running = true; this.paused = false;
@@ -980,7 +1044,7 @@ export class Game {
     // resetCar seeded both completed render snapshots above.
   }
   stop() { this.running = false; cancelAnimationFrame(this.raf); this.audio?.stopEnvironment?.(); }
-  setPaused(p) { this.paused = p; if (p) this.audio?.stopEnvironment?.(); else this.last = performance.now(); }
+  setPaused(p) { this.clearControls();this.paused = p; if (p) this.audio?.stopEnvironment?.(); else this.last = performance.now(); }
   sampleRoad(x, y) {
     if(this.track?.local)return this.track.edge(x,y)<=0;
     if (this.sandAt(x, y)) return true;
@@ -996,10 +1060,19 @@ export class Game {
   _loop(now) {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this._loop);
-    let dt = (now - this.last) / 1000;
+    const frameMs=now-this.last;
+    let dt = frameMs / 1000;
     this.last = now;
-    if (dt > 0.25) dt = 0.25;
-    this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+    // Average frame times so a short frame cannot mask a long stall.
+    // Catch up to half a second without lengthening a physics tick.
+    // Ignore time spent in a suspended or hidden tab.
+    dt = document.hidden ? 0 : Math.max(0, Math.min(dt, .5));
+    if(dt>0) this.fps = 1 / (.90 / this.fps + .10 * frameMs/1000);
+    let controls=this.input,pads;
+    try{
+      if(!this.paused && this.view3d?.flyState?.()?.mode!=='fly')
+        controls=driveInput(this.input,pads=globalThis.navigator?.getGamepads?.());
+    }catch{} // Embedded contexts may deny gamepad access.
     // Camera/weather audio follows the actual renderer state, not the menu's
     // saved camera setting. Read the pedal every frame for immediate spool cut.
     if (this.audio?.updateEnvironment) {
@@ -1008,7 +1081,7 @@ export class Game {
       const view = controlMode === 'fly' || controlMode === 'pinned' ? controlMode : (v?.viewMode || '2d');
       const weather = v?.getWeather?.()?.mode || 'clear';
       const throttle = !this.paused && this.countdown === null && controlMode !== 'fly' &&
-        !!(this.input.up || (this.input.down && this.car?.isReversing));
+        !!(controls.up || (controls.down && this.car?.isReversing));
       this.audio.updateEnvironment({ view, weather, throttle: throttle && turboLevel(this.audio.carId)>0, dt, active: !this.paused });
     }
     if (this.paused || this.finished) { this.render(0); return; }
@@ -1028,7 +1101,7 @@ export class Game {
     this.acc += dt;
     let n = 0;
     const inputLocked = (this.isTimed() || this.mode === 'mission') && this.countdown !== null;
-    while (this.acc >= step && n < 4) {
+    while (this.acc + 1e-10 >= step && n < 30) {
       // Advance history ONE fixed tick, including when slow frames run several.
       // Frames with no physics step keep both completed snapshots intact.
       this.prevPose = this.renderPose;
@@ -1039,23 +1112,7 @@ export class Game {
       this.params.weatherWetness = wetNow + (wetTarget - wetNow) * (1 - Math.exp(-step / 4.0));
       const inp = inputLocked
         ? { up: false, down: false, left: false, right: false, eBrake: false }
-        : this.input;
-      // Hold-to-spin assist (input layer only — physics.js untouched): the
-      // drift model only steers while rolling, so a held left/right at a
-      // dead standstill would do nothing. Rotate in place, until released —
-      // turnaround/unstick help that fades with speed. The old version fired
-      // to 15 m/s at 183 deg/s and whipped the car on top of real steering
-      // ("turns on a dime"). Calibrated middle: ~42 deg/s max at stock Turn,
-      // gone by ~4.5 m/s — unstick works without whipping slow corners.
-      if ((inp.left || inp.right) && Math.abs(this.car.speed) < 0.6) {
-        const s = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-        const sp = Math.abs(this.car.speed);
-        const k = sp < 0.15 ? 1 : 1 - (sp - 0.15) / 0.45;
-        // v2 model: yaw is canonical (stepCar derives angle from it).
-        if (this.car.yaw === undefined) this.car.yaw = this.car.angle + this.car.driftAngle;
-        this.car.yaw += s * (this.params.turnFactor / 0.34) * 0.7 * k;
-        this.car.isTurning = true;
-      }
+        : this.edges.length ? driveInput(this.keysAt(now-1000*(this.acc-step)),pads) : controls;
       // Slightly slower on sand; apply only to this physics step so the
       // user's tune never gets overwritten and the next asphalt step restores it.
       const onSand = this.sandAt(this.car.xPos, this.car.yPos);
@@ -1099,17 +1156,22 @@ export class Game {
               y: a[1] + (b[1] - a[1]) * t,
               a: a[2] + da * t,
               name: (this.soloMeta && this.soloMeta.name) || 'BEST',
-              car: (this.soloMeta && this.soloMeta.car) || 'cheby',
+              car: (this.soloMeta && this.soloMeta.car) || 'ae86',
               color: '#e879f9',
             };
           }
           this.soloIdx = i0;
         }
       }
+      // Use actual ground travel for scoring and the speedometer. The
+      // driveline still needs signed speed along the nose for gearing.
+      this.car.groundSpeed=Math.hypot(this.car.xSpeed,this.car.ySpeed)*8/(this.track?.physicsScale||8);
       // scoring (once per physics step)
       this.sampleTick++;
       if (this.sampleTick % 2 === 0) this.onRoadCache = this.sampleRoad(this.car.xPos, this.car.yPos);
-      const snap = this.score.update(this.car, this.zones, this.onRoadCache, !!this.input.up);
+      // Use the same contact patches for clipping points and skid marks.
+      const rear=this.zones?.length ? rearWheelEffectPoints(this.car) : null;
+      const snap = this.score.update(this.car, this.zones, this.onRoadCache, !!inp.up, rear);
       countSkill(this,snap,impact);
       for (const e of snap.events) {
         this.pushFeed(e);
@@ -1125,6 +1187,7 @@ export class Game {
         if ((this.score.combo > 0 || this.score.multiplier > 1) && (this.mode!=='survival'||this.wallCd>0)) {
           this.pushFeed({ type: 'wall', text: 'WALL HIT!', points: 0 });
         }
+        this.score.entry = null; this.score.rotation = 0;
         this.score.combo = 0; this.score.multiplier = 1;
         this.score.isDrifting = false; this.score.driftTimer = 0;
         this.score.comboTimer = 0; this.score.streak = [];
@@ -1147,7 +1210,7 @@ export class Game {
       // proximity drifts pay, only real contact bleeds speed. No sting, no
       // combo risk; the +150 pops like any other point event.
       if (impact <= this.wallScrape && this.tapCd <= 0) {
-        const dr = Math.abs(this.car.driftAngle), sp = Math.abs(this.car.speed);
+        const dr = Math.abs(this.car.driftAngle), sp = this.car.groundSpeed;
         if (dr > 22 && sp > 3) {
           const gap = this.wallTapGap(this.car);
           if (gap >= 0 && gap <= this.wallTapBand) {
@@ -1180,62 +1243,47 @@ export class Game {
         }
       }
       this.lastSnap = snap;
-      // particles
-      const sp = Math.abs(this.car.speed), dr = Math.abs(this.car.driftAngle);
-      if (sp > 2 || dr > 5) {
-        const rad = (Math.PI / 180) * (this.car.angle + this.car.driftAngle);
-        const cos = Math.cos(rad), sin = Math.sin(rad);
-        // Map Maker's fit is a metres-to-world-units conversion, not a
-        // cartoon car modifier. Use its measured axle, not the stock 8wu/m offsets.
-        const fxScale = this.track?.local ? this.track.physicsScale / 8 : 1;
-        const ox = 7, oy = 10;
-        const [b1, b2] = this.track?.local ? rearWheelEffectPoints(this.car) : [
-          { x: this.car.xPos - sin * oy - cos * ox, y: this.car.yPos + cos * oy - sin * ox },
-          { x: this.car.xPos - sin * oy + cos * ox, y: this.car.yPos + cos * oy + sin * ox },
-        ];
-        const haruna=isHarunaTrack(this.track);
-        if(haruna){
-          // Use actual contact material at each rear tyre, independent of
-          // centerline scoring. Soil dust accompanies rolling as well as drift.
-          const points=[b1,b2].map(p=>({...p,dust:looseSurfaceAt(this.track,p.x,p.y)}));
-          const loose=points.some(p=>p.dust),wet=Number(this.params.weatherWetness)||0;
-          if(dr>8&&sp>3||loose&&sp>2.5){
-            for(const p of points)this.tire.push({...p,o:p.dust?.48:dr>8&&sp>3?.75:0,s:3*fxScale});
-            if(this.tire.length>1400)this.tire.splice(0,this.tire.length-1400);
+      // Slip speed at the rear axle drives smoke and rubber density. Leave
+      // no marks between disconnected slides, on wet asphalt or in midair.
+      const sp=this.car.groundSpeed;
+      if(sp>.65){
+        const slip=Math.abs(this.car.slipR ?? this.car.driftAngle);
+        const scrub=7.5*sp*Math.sin(Math.min(90,slip)*Math.PI/180);
+        const lock=this.car.rearSlipSpeed??(this.car.isHandbraking ? 7.5*sp : 0);
+        const heat=Math.min(1,Math.max(0,(Math.max(scrub,lock)-1.6)/7.5));
+        const wet=this.params.weatherWetness||0;
+        const sampledTerrain=!!this.track?.floor95;
+        if(sampledTerrain || (heat>.03 && wet<.32)){
+          const fxScale=(this.track?.physicsScale||8)/8;
+          const points=rear||rearWheelEffectPoints(this.car);
+          const rad=(this.car.angle+this.car.driftAngle)*Math.PI/180;
+          for(let i=0;i<2;i++){
+            const p=points[i];
+            const dust=sampledTerrain&&looseSurfaceAt(this.track,p.x,p.y);
+            const planted=this.car.pose?.grounded?.[i+2]!==false;
+            const opacity=planted ? (dust ? .44 : (.08+.42*heat)*Math.max(0,1-wet/.32)) : 0;
+            // Keep the ribbon buffer in left/right pairs.
+            if(heat>.03||sampledTerrain&&sp>2.5)
+              this.tire.push({...p,dust,tick:this.stepCount,o:!dust&&heat<=.03 ? 0 : opacity,s:2*fxScale});
+            if(!planted)continue;
+            if(dust){
+              if(wet>=.32||sp<=2.2||Math.random()>=Math.min(.64,.10+sp*.065)*(1-wet*2))continue;
+              const v=.12+Math.random()*.13,alpha=.36+Math.random()*.16;
+              this.smoke.push({...p,dust,age:0,o:alpha,s:(5+Math.random()*6)*fxScale,decay:alpha/(.7+Math.random()*.5),vx:-Math.sin(rad)*fxScale*v*sp*6+(Math.random()-.5)*fxScale*4,vz:Math.cos(rad)*fxScale*v*sp*6+(Math.random()-.5)*fxScale*4});
+            }else if(wet<.2 && Math.random()<.62*heat){
+              const alpha=(.16+.32*heat)*(1-wet*5);
+              this.smoke.push({...p,dust:false,age:0,o:alpha,s:(5+heat*3+Math.random()*4)*fxScale,
+                rotation:Math.random()*6.28,decay:alpha/(.42+heat*.36)});
+            }
           }
-          for(const p of points){
-            const emit=p.dust?wet<.32&&sp>2.2&&Math.random()<Math.min(.64,.10+sp*.065)*(1-wet*2):wet<.2&&dr>8&&Math.random()<.55;
-            if(!emit)continue;
-            if(p.dust){
-              const v=0.12+Math.random()*.13,alpha=.36+Math.random()*.16;
-              this.smoke.push({...p,age:0,o:alpha,s:(5+Math.random()*6)*fxScale,decay:alpha/(.7+Math.random()*.5),vx:-sin*fxScale*v*sp*6+(Math.random()-.5)*fxScale*4,vz:cos*fxScale*v*sp*6+(Math.random()-.5)*fxScale*4});
-            } else this.smoke.push({...p,o:.55,s:(8+Math.random()*8)*fxScale});
-          }
+          if(this.tire.length>1400)this.tire.splice(0,this.tire.length-1400);
           if(this.smoke.length>280)this.smoke.splice(0,this.smoke.length-280);
-        }else{
-        // skid marks only for real slides — straight rolling leaves no rubber
-        // (threshold 8 deg: small wiggles already leave a little drama).
-        if (dr > 8 && sp > 3) {
-          this.tire.push({ ...b1, o: 0.75, s: 3 * fxScale }); this.tire.push({ ...b2, o: 0.75, s: 3 * fxScale });
-          if (this.tire.length > 1400) this.tire.splice(0, this.tire.length - 1400);
-        }
-        if (Math.random() < 0.55 && dr > 8 && this.params.weatherWetness < 0.2) {
-          this.smoke.push({ ...b1, o: 0.55, s: (8 + Math.random() * 8) * fxScale });
-          this.smoke.push({ ...b2, o: 0.55, s: (8 + Math.random() * 8) * fxScale });
-          if (this.smoke.length > 280) this.smoke.splice(0, this.smoke.length - 280);
-        }
         }
       }
-      if (this.audio) {
-        // accelerationFactor rides along so the crank pulls with the tune's
-        // power (same 0.2-stock normalization the physics engine force uses).
-        const simRpm = this.audio.update(step, this.car.speed, this.car.driftAngle, !!this.input.up, !!this.input.down, !!this.car.isReversing, this.params.maxSpeed, this.params.accelerationFactor);
-        if (Number.isFinite(simRpm)) this.car.rpm = simRpm; // tach hears the same motor
-      }
+      this.audio?.update(step, this.car, this.params.maxSpeed);
       this.renderPose = captureRenderPose(this.car);
-      this.acc -= step; n++;
+      this.acc = Math.max(0,this.acc-step); n++;
     }
-    if (this.acc > step * 4) this.acc = 0;
     if (this.isTimed() && this.countdown === null) {
       this.elapsed+=dt;
       this.arcadeLeft -= dt;
@@ -1250,9 +1298,18 @@ export class Game {
         this.score.banked = final; this.score.combo = 0;
       }
     }
+    if(dt>0){
+      const idx=this.frameCount++%this.frameTimes.length;
+      this.frameTimes[idx]=frameMs;this.frameTicks[idx]=n;
+    }
     this.render(dt);
-    this.hudTick++;
-    if (this.onHud && this.hudTick % 5 === 0) this.onHud(this.hudSnap(), this.car, this.fps);
+    // Keep the speed display and the quality governor responsive when
+    // multiple physics steps share one rendered frame.
+    this.hudTick+=n;
+    if(this.hudTick>=4){
+      this.hudTick%=4;
+      if(this.onHud)this.onHud(this.hudSnap(),this.car,this.fps);
+    }
   }
   pushFeed(e) {
     // Score text goes to the fixed HUD feed (never scattered in the world).
@@ -1283,7 +1340,7 @@ export class Game {
       mission: (this.mode === 'mission' && this.mission)
         ? { id: this.mission.id, dist: Math.round(Math.hypot(this.car.xPos - this.mission.finish.x, this.car.yPos - this.mission.finish.y)) }
         : null,
-      speed: Math.abs(this.car.speed),
+      speed: this.car.groundSpeed ?? Math.abs(this.car.speed),
       angle: this.car.driftAngle,
       angVel: this.car.angularVelocity,
       fps: Math.round(this.fps),

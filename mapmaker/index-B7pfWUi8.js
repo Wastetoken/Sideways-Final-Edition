@@ -1,3 +1,4 @@
+import {gradeRoad} from './roadGrade.js';
 import * as regionKit from "./regions.js";
 import * as groundSurface95 from "./ground-surfaces95.js";
 import * as worldgen95 from "./worldgen95.js";
@@ -21620,6 +21621,14 @@ async function Xb(e, t, n, r = {}, i = () => {}) {
   const geoData=n.useGeo?await geo.refine(h,l,S,a,n,new Zm(h),studio,i):null;
   if(geoData){h.accuracy.raceDressingSkipped=!!(a.raceDress&&h.crossings.length);S=geoData.ground;if(!a.horizon)w=S;h.accuracy.coverage=n.coverage;h.accuracy.imagery=n.imageReport}
   Ym(h, S, a,geoData?.profile);
+  // Preserve elevations explicitly supplied by the route file.
+  const fit = !a.source && gradeRoad(h,a.roadGrade ?? 5);
+  if(fit){
+    const ground=S, distant=w;
+    S=(x,y)=>fit.relief(ground(x,y));
+    w=(x,y)=>fit.relief(distant(x,y));
+    if(h.accuracy)h.accuracy.verticalAlignment={maxGrade:fit.percent,reliefScale:fit.scale};
+  }
   touring.profile(h,a.source,S);
   const brushes=(a.brushes||[]).map(b=>({...b,p:l.toLocal(b.at)}));
   const cuts=brushes.filter(b=>b.mode==="clear");
@@ -24219,6 +24228,7 @@ function aS() {
     horizon: e(`horizon`),
     lineSmoothing: e(`lineSmoothing`),
     elevationSmoothing: e(`elevationSmoothing`),
+    roadGrade: e(`roadGrade`),
     pitCount: Math.max(1, Math.min(24, Math.round(e(`pitCount`)))),
     vergeWidth: e(`vergeWidth`),
     banking:false, crown:0, terrainBank: $("terrainBank").checked,
@@ -24339,6 +24349,7 @@ $(`build`).onclick = async () => {
       let e = await rS.snapshot(1024, 576);
       r.files[`${r.slug}/ui/preview.png`] = e;
     } catch {}
+    if(e && r.plan.accuracy) r.plan.accuracy.mapillary={status:l?'unavailable':'queried',detections:c};
     await studio.save(rS, r, settings, Fe, n);
     const meshes=rS.records.filter(m=>m.userData.kind==="STRUCTURE").length;
     $("coverage81").textContent="V9.5 Regional · "+(settings.format===1?"AC output excludes crossing meshes":meshes+" structure meshes in GLB")+" · "+describe81(r.plan,r.plan.accuracy?.coverage);

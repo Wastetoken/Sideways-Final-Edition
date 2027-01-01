@@ -1,9 +1,6 @@
 import { turboLevel } from './progression.js';
-// Sampled-only audio. Engine = per-car granular synth (markeasting model:
-// looped on/off-throttle x low/high-rpm recordings, pitched by the sim's
-// real rpm with equal-power rpm/load crossfades + limiter rattle),
-// a different engine per car. Skid loop + alternating turbo BOV complete the
-// mix.
+// Cars share the available recorded engine banks. The vehicle supplies
+// the pitch, load and limiter signal to the on/off throttle crossfades.
 // Short UI stingers (score events) are the only synthesized sounds, and
 // they're rate-capped. Garage mixes (Song1-7-Garage, FX baked in the owner's
 // DAW) play in the menu; the dry clips (11 songs) rotate on track — all flat through
@@ -13,7 +10,7 @@ import { CarAudio } from './audio/carAudio.js';
 import { MusicPlayer } from './audio/musicPlayer.js';
 import { OnboardAudio } from './audio/onboardAudio.js';
 
-function recordedEngineSet(folder, prefix, rpms, limiterRpm, sim) {
+function recordedEngineSet(folder, prefix, rpms) {
   const base = `engines/${folder}/${prefix}`;
   return {
     clips: [
@@ -21,10 +18,8 @@ function recordedEngineSet(folder, prefix, rpms, limiterRpm, sim) {
       ...rpms.map(rpm => `${base}_off_${rpm}.mp3`),
     ],
     limiter: `${base}_limiter.mp3`,
-    limiterRpm,
     vol: 1.0,
     limiterVol: 0.55,
-    sim,
   };
 }
 
@@ -41,6 +36,11 @@ export class GameAudio {
     this.car = null; this.carId = null; this.carGen = 0;
     this.lastT = 0;
     this.onboard = null;
+    // Web Audio loops keep running when the browser suspends animation
+    // frames. Never hold the last throttle sample in a background tab.
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+      this.car?.setAudible(this.driveAudible());
+    });
     // Owner's mixes: Garage mp3s in the menu, dry clips on track.
     // Routed through the shared bus so the mute button covers music too.
     try { this.music = new MusicPlayer(); } catch { this.music = null; }
@@ -82,22 +82,13 @@ export class GameAudio {
   engineSetFor(id) {
     switch (id) {
       case 'cheby': return recordedEngineSet('chevelle', 'engchev',
-        [1000, 2028, 3035, 4016, 5028, 6025, 6804], 7000, {
-          engine: { idle: 1000, limiter: 7000, soft_limiter: 6950, limiter_ms: 0, inertia: 0.8, engine_braking: 340 },
-          drive: { shiftTime: 10, upTime: 120, downTime: 180, damping: 6 },
-        });
-      case 'subie':
+        [1000, 2028, 3035, 4016, 5028, 6025, 6804]);
+      case 'ae86': case 's13': case 's14': case 'fc': case 'fd': case 'e30': case 'm3e46': case 'z350': case 'chaser': case 'crown': case 'mk4':
       case 'e46':
       case 'bmv': return recordedEngineSet('bmw-e30', 'enge30',
-        [1000, 2008, 3006, 4014, 5012, 6008, 7028], 8200, {
-          engine: { idle: 1400, limiter: 8200, soft_limiter: 8200, limiter_ms: 0, inertia: 1.0, engine_braking: 340 },
-          drive: { shiftTime: 100, upTime: 120, downTime: 180, damping: 12 },
-        });
+        [1000, 2008, 3006, 4014, 5012, 6008, 7028]);
       default: return recordedEngineSet('mustang', 'engmust',
-        [1000, 2002, 3005, 4018, 5011, 6008, 6920], 9000, {
-          engine: { idle: 1400, limiter: 9000, soft_limiter: 8950, limiter_ms: 0, inertia: 1.0, engine_braking: 340 },
-          drive: { shiftTime: 50, upTime: 120, downTime: 180, damping: 16 },
-        });
+        [1000, 2002, 3005, 4018, 5011, 6008, 6920]);
     }
   }
   async setCar(id) {
@@ -105,7 +96,6 @@ export class GameAudio {
     // car cycling only keeps the latest. Applies the current audible flag.
     const my = ++this.carGen;
     this.carId = id;
-    if (!turboLevel(id)) this.onboard?.interruptSpool?.();
     this.onboard?.interruptSpool();
     if (!this.ctx) return;
     try {
@@ -130,13 +120,11 @@ export class GameAudio {
           engine: {
             points,
             limiter: lim ? { buf: lim, vol: set.limiterVol } : null,
-            limiterRpm: set.limiterRpm,
             vol: set.vol,
           },
           squeal: s, bov: bovs.length > 1 ? bovs : bovs[0],
-          sim: set.sim,
         });
-        this.car.setAudible(this.audible);
+        this.car.setAudible(this.driveAudible());
         if (prev) prev.dispose();
         return;
       }
@@ -162,26 +150,28 @@ export class GameAudio {
           limiterRange: set.range,
         },
         squeal: s, bov: bovs.length > 1 ? bovs : bovs[0],
-        sim: set.sim,
       });
-      this.car.setAudible(this.audible);
+      this.car.setAudible(this.driveAudible());
       if (prev) prev.dispose();
     } catch { /* voices stay silent; stingers still work */ }
+  }
+  driveAudible() {
+    return this.audible && (typeof document === 'undefined' || !document.hidden);
   }
   setRunning(r) {
     // driving <-> menu/pause/gameover: gate the car stack so it can never
     // idle behind the menus. Stingers (tone()) are unaffected.
     this.audible = !!r;
-    if (this.car) this.car.setAudible(this.audible);
+    if (this.car) this.car.setAudible(this.driveAudible());
     if (!this.audible) this.stopEnvironment();
   }
   updateEnvironment({ view, weather, throttle, active, dt }) {
     this.ensureOnboard();
     if (!this.onboard) return;
     const visible = typeof document === 'undefined' || !document.hidden;
-    const drive = this.car?.simD;
-    const shifting = !!drive && (drive.gear === 0 || drive.downShift);
-    this.onboard.update({ view, weather, throttle, dt, shifting, gear: drive?.gear,
+    const drive = this.car;
+    const shifting = !!drive?.shifting;
+    this.onboard.update({ view, weather, throttle, dt, shifting, gear: drive?.gear, rpm:drive?.rpm, load:drive?.load,
       active: !!active && this.audible && visible });
   }
   updateSpatial(rendererDebug, unitsPerMeter, view) {
@@ -205,43 +195,20 @@ export class GameAudio {
     // Game-volume slider: 0..1 fraction (engine/skid/BOV/stingers).
     try { this.ensure(); setBusSfxVolume(f); } catch {}
   }
-  update(dt, speed, driftAngle, up, down, reversing, topSpeed, accel) {
-    // Called once per 1/60 physics substep with the step dt. Folds raw sim
-    // numbers into the carState the CarAudio stack understands; the stack
-    // runs the reference drivetrain + voices. Returns the drivetrain's rpm
-    // so the game can show it (tach) — physics readback is untouched.
-    // Reverse loads the engine; the foot brake drags the geartrain
-    // while moving forward instead of revving it.
-    if (!this.ready || !this.ctx || !this.car) return NaN;
-    if (!(dt > 0) || dt > 0.1) dt = 1 / 60;
+  update(dt, vehicle, topSpeed) {
+    if (!this.ready || !this.ctx || !this.car) return;
+    const {speed, driftAngle, isReversing, rpm, gear, enginePedal, engineLoad, limiting} = vehicle;
     const sp = Math.abs(speed);
-    const top = topSpeed > 1 ? topSpeed : 10;
-    const dr = reversing ? Math.abs(((driftAngle % 180 + 270) % 180) - 90) : Math.abs(driftAngle);
-    const s01 = Math.min(1, sp / top);
-    const slip = (dr <= 6 || sp <= 3) ? 0 : Math.min(1.2, (dr - 6) / 24);
-    const rev = !!reversing;
-    // Engine pull follows the tune's power: same 0.2-stock normalization
-    // the physics engine force uses, so a weak setup revs lazy and a hot
-    // one snaps. Clamped so a stray tune value can't neuter or nuke it.
-    const pull = Math.min(1.6, Math.max(0.4, (accel || 0.2) / 0.2));
-    const previousShift = this.car._lastShift;
-    const previousGear = this.car.simD.gear;
+    const dr = isReversing ? Math.abs(((driftAngle % 180 + 270) % 180) - 90) : Math.abs(driftAngle);
+    if (this.car.gear !== gear) this.onboard?.interruptSpool();
     this.car.turboEnabled = turboLevel(this.carId) > 0;
     this.car.update(dt, {
-      speed01: s01,
-      throttle01: (up || (down && rev)) ? 1 : 0,
-      brake: !!down && !rev,
-      reversing: rev,
-      slip01: slip,
-      airborne: false,
+      rpm, gear, limiting, load:engineLoad, throttle01:enginePedal,
+      speed01: Math.min(1, sp / Math.max(1,topSpeed)),
+      slip01: (dr <= 6 || sp <= 3) ? 0 : Math.min(1.2, (dr - 6) / 24),
+      airborne: vehicle.pose?.grounded?.every(g=>!g)??false,
       stalled: !this.audible,
-      pull,
     });
-    // Gear changes happen in the actual audio drivetrain, even with the pedal down.
-    // Cut on the exact sim substep, rather than waiting for another render frame.
-    if (this.car._lastShift !== previousShift || this.car.simD.gear !== previousGear ||
-        this.car.simD.gear === 0 || this.car.simD.downShift) this.onboard?.interruptSpool();
-    return this.car.rpm;
   }
   tone({ f0 = 660, f1 = null, dur = 0.12, type = 'triangle', gain = 0.1, delay = 0 }) {
     if (!this.ready || this.muted || !this.ctx) return;

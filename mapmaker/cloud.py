@@ -1,6 +1,11 @@
 import json,math,time,urllib.request,io,re,os,tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+import sys
+root = Path(__file__).resolve().parents[1]
+deps = root / '.map-deps'
+if deps.is_dir() and str(deps) not in sys.path:
+    sys.path.insert(0, str(deps))
 import numpy as np,laspy
 import gzip
 def match(x,y):
@@ -10,7 +15,7 @@ def match(x,y):
         for f in json.load(src)["features"]:
             if any(inside(p[0]) and not any(inside(h) for h in p[1:]) for p in f["geometry"]["coordinates"]):
                 yield f["properties"]["name"]
-cache=Path.home()/'.sideways-lidar'
+cache=(root if os.getenv('CODEX_ENVIRONMENT_ID') or os.getenv('SIDEWAYS_PREVIEW_ORIGIN') else Path.home())/'.sideways-lidar'
 def collect(lon,lat,rows):
     start=time.monotonic()
     k=math.cos(math.radians(lat))

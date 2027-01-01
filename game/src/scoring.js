@@ -144,22 +144,24 @@ export class DriftScore {
     this.events = [];
     this.offRoad = false;
     this.prevAngVel = 0;
+    this.rotation = 0;
+    this.entry = null;
     this.frame = 0;
     this.lastBanked = 0;
     this.live = { angleF: 0, speedF: 0, clipMult: 1, pointsPerSec: 0, grade: 'STRAIGHT', sideways: false };
   }
   // zones: normalized [{kind:'band'|'poly',...}]. Touch test uses REAR tires.
-  update(car, zones, onRoad, throttle) {
+  update(car, zones, onRoad, throttle, rear=null) {
     this.frame++;
     this.events.length = 0;
     const driftMag = Math.abs(car.driftAngle);
-    const speedMag = Math.abs(car.speed);
+    const speedMag = car.groundSpeed ?? Math.abs(car.speed);
     this.offRoad = !onRoad;
     this.touching = false;
 
     let best = null;
     if (zones && zones.length) {
-      const [rl, rr] = rearTires(car);
+      const [rl, rr] = rear ? rear.map(p=>[p.x,p.y]) : rearTires(car);
       for (const z of zones) {
         if (zoneTouched(z, rl[0], rl[1]) || zoneTouched(z, rr[0], rr[1])) { best = z; break; }
       }
@@ -167,8 +169,36 @@ export class DriftScore {
     const inZone = !!best;
     const sideways = driftMag > 22;
 
-    // --- SPIN OUT (owner's rule, untouched thresholds) ---
-    if (driftMag > 100 && speedMag > 2) {
+    // A fast rotation may be a 360 entry. Suspend points through reverse
+    // travel until the driver catches it. Scoring never drives the body.
+    const slip=car.headingSlip??car.driftAngle;
+    const yaw=car.angularVelocity||0;
+    if(!this.entry && Math.abs(slip)<4)this.rotation=0;
+    this.rotation+=yaw;
+    const spin=this.combo>0 && Math.abs(slip)>100 && speedMag>2;
+    if(!this.entry && spin && yaw*Math.sign(slip)>1 && this.rotation*slip>0)
+      this.entry={sign:Math.sign(slip),ticks:0,backwards:false};
+    let failed=false;
+    if(this.entry){
+      const e=this.entry;
+      e.backwards ||= Math.abs(slip)>160;
+      failed=!this.combo || !onRoad || speedMag<1 || ++e.ticks>210 || this.rotation*e.sign>460;
+      if(!failed && e.backwards && this.rotation*e.sign>=360 && Math.abs(slip)<45 &&
+         Math.abs(yaw)<1.5 && car.speed>0){
+        this.events.push({type:'entry',text:'360° ENTRY',points:0});
+        this.entry=null;
+        this.rotation=0;
+      }else if(!failed && (e.backwards || yaw*e.sign>0)){
+        this.activeClipId=null;
+        this.live.pointsPerSec=0;
+        this.isDrifting=false;
+        this.prevAngVel=yaw;
+        return this.snap();
+      }else failed=true;
+    }
+    if (failed || spin) {
+      this.entry=null;
+      this.rotation=0;
       if (this.combo > 0) this.events.push({ type: 'spin', text: 'SPIN OUT!', points: 0 });
       this.combo = 0; this.multiplier = 1; this.isDrifting = false;
       this.driftTimer = 0; this.comboTimer = 0; this.streak = [];
@@ -179,7 +209,9 @@ export class DriftScore {
     }
 
     // --- DRIFTING ---
-    if (driftMag > 15 && car.speed > 1.65) {
+    const grounded=car.pose?.grounded;
+    const rearContact=!grounded || grounded[2] || grounded[3];
+    if (onRoad && rearContact && driftMag > 15 && car.speed > 0 && speedMag > 1.65) {
       this.isDrifting = true;
       this.comboTimer = 120; // ~2s of slide-break before the combo banks
       const aF = angleFactor(driftMag);
