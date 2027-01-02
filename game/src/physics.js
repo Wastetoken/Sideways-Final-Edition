@@ -2,24 +2,24 @@ import * as road95 from './ground95.js';
 // Rapier chassis in SI units. Suspension, tire contact and aerodynamic drag
 // produce all free-driving motion. The driver always commands steering direction.
 // The public car fields retain the game's world-unit / fixed-step convention.
-export const BUILD = '66.0';
+export const BUILD = '66.1';
 
 export const IDLE_RPM = 1100;
 export const REDLINE_RPM = 7500;
 
 export const DRIFT_DEFAULTS = Object.freeze({
-  maxSpeed: 5,
+  maxSpeed: 4,
   maxReverseSpeed: -5,
-  accelerationFactor: 0.18,
-  driftFactor: 2.85,
-  turnFactor: 0.40,
-  steeringTravel: 48,
-  oversteer: 1.8,
-  decelerationFactor: 0.19,
+  accelerationFactor: 0.26,
+  driftFactor: 1.0,
+  turnFactor: 0.53,
+  steeringTravel: 47,
+  oversteer: 2.75,
+  decelerationFactor: 0.17,
   eBrakeDecay: 0.975,
-  abs: 1,
-  brakeBias: 63,
-  diffLock: 75,
+  abs: 0,
+  brakeBias: 72,
+  diffLock: 100,
 });
 // Mechanical settings shared with the tuning readouts. Existing save keys
 // remain valid. The hydraulic control previously ran from strong to weak.
@@ -740,8 +740,8 @@ function rapierStep(car, input, p) {
       rearSpeed<gears[car.gear-1]*.82)car.gear--;
   const gearLimit=gears[car.gear];
   // Torque coupling between the rear wheels, equal and opposite.
-  const lockRatio=clamp((p.diffLock??45)/100,0,1);
-  const brakeBias=clamp((p.brakeBias??63)/100,.5,.8);
+  const lockRatio=clamp((p.diffLock??DRIFT_DEFAULTS.diffLock)/100,0,1);
+  const brakeBias=clamp((p.brakeBias??DRIFT_DEFAULTS.brakeBias)/100,.5,.8);
   car.absActive=false;
   const pedalBrake=car._brakePressure*PHYS.R_BRAKE*1.55*tune.brake*massRatio;
   // Hydraulic pressure bleeds down over a few ticks after the lever
@@ -829,7 +829,7 @@ function rapierStep(car, input, p) {
       PHYS.R_GRIP_R*bite*tune.rearGrip*(1+.09*water+.135*film));
     const sy=-Math.tan(car._slip[i])*(isFront?frontRate:rearRate);
     const service=car._revLatch?0:pedalBrake*.5*(isFront?brakeBias:1-brakeBias);
-    const abs=service>0 && p.abs!==0 && Math.abs(longitudinal)>2.5 && (isFront||!handForce);
+    const abs=service>0 && (p.abs??DRIFT_DEFAULTS.abs)!==0 && Math.abs(longitudinal)>2.5 && (isFront||!handForce);
     let valve=abs?car._valves[i]:1;
     const lever=isFront?0:handForce;
     // Combined braking and cornering leave less longitudinal capacity.

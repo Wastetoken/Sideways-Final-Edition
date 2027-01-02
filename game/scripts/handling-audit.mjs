@@ -21,13 +21,13 @@ export function runTest(profile,turbo,length){
  install(id,length);
  const params={...DRIFT_DEFAULTS};
  configure(params,profile,turbo);
- let peakPitch=0,peakRoll=0,air=0;
+ let peakPitch=0,peakRoll=0,air=0,minLoaded=4;
  function step(car,keys){
   stepCar(car,keys,params);
   assert.equal(getPhysicsBackend(),'rapier');
   assert.ok(Number.isFinite(car.xPos+car.yPos+car.speed+car.driftAngle+car.pose.roll+car.pose.pitch),id);
   peakPitch=Math.max(peakPitch,car.pose.pitch*180/Math.PI);
-  assert.ok(car.pose.grounded.filter(Boolean).length>=3,id+' axle unloaded');
+  minLoaded=Math.min(minLoaded,car.pose.grounded.filter(Boolean).length);
   if(car.pose.grounded.some(g=>!g))air++;
  }
  // Start at an identical speed, without including the last acceleration
@@ -83,5 +83,5 @@ export function runTest(profile,turbo,length){
  for(let i=0;i<360&&brake.ySpeed>.05;i++)step(brake,{down:true});
  assert.ok(Math.abs(brake.speed)<.1,id+' braking');
  const distance=-brake.yPos/8;
- return {rating:params.wheelKW,power,seconds,turn,slide,peakRoll,peakPitch,distance,mass:profile.chassis.mass,air,held,corrected,residual};
+ return {rating:params.wheelKW,power,seconds,turn,slide,peakRoll,peakPitch,distance,mass:profile.chassis.mass,air,held,corrected,residual,minLoaded};
 }

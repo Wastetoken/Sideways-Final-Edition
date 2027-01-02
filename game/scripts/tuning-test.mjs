@@ -1,8 +1,21 @@
 // One control changes per pair. Read chassis or tire state, never the UI.
 import assert from 'node:assert/strict';
 import {install} from './handling-audit.mjs';
-import {launch,configure} from '../src/vehicleSpecs.js';
-import {makeCar,stepCar,DRIFT_DEFAULTS} from '../src/physics.js';
+import {fleet,launch,configure} from '../src/vehicleSpecs.js';
+import {makeCar,stepCar,DRIFT_DEFAULTS,setupValues} from '../src/physics.js';
+// Check the displayed units after fitting each engine and chassis. Some
+// controls have inverted scales and both engine limits use the same slider.
+const percent=x=>Math.round(x*100);
+for(const car of fleet)for(const turbo of ['none','single','twin']){
+  const p={...DRIFT_DEFAULTS};
+  configure(p,car,turbo);
+  const t=setupValues(p);
+  assert.deepEqual([
+    percent(t.rackRate),p.steeringTravel,p.diffLock,percent(t.rearGrip),percent(t.rearStiffness),
+    percent(t.axleTorque),percent(t.drive),225*t.gearing,p.abs,p.brakeBias,
+    percent(t.brake),percent(t.hand),3.6*t.reverse
+  ],[143,47,100,114,63,115,144,180,0,72,89,100,36],car.id+' '+turbo);
+}
 install('ae86');
 function test(key,lo,hi,kmh,ticks,input,read,minDiff){
   const result=[lo,hi].map(value=>{

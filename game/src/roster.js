@@ -3,7 +3,7 @@ import {runs} from './benchmarks.js';
 // All bars share one scale per test across the entire fleet and all kits.
 // A shorter time or stopping distance fills more of its bar.
 const tests=[
- ['Power',' kW',0,false,'Rated wheel power at the default engine tune'],
+ ['Power',' kW',0,false,'Rated wheel power with the fitted turbo kit, before the drive torque adjustment'],
  ['0–100 km/h',' s',2,true,'Standing start on dry pavement'],
  ['Turn-in','°/s',0,false,'Yaw rate after 0.2 s steering from 80 km/h'],
  ['Drift angle','°',0,false,'Slip 1.6 s after turning in at 65 km/h and applying power on dry pavement'],
