@@ -46,7 +46,7 @@ for suffix in ['.glb','-c.jpg','-n.jpg']:
     f='assets/pbr/RockBoulderLarge049'+suffix
     add('../'+f,game.parent/'mapmaker'/f)
 for f in (game.parent/'mapmaker/draco').glob('draco_*'): add('../draco/'+f.name,f)
-for pattern in ['engines/bmw-e30/*.mp3','skid.mp3','turbo-spool.mp3','bov-*.mp3','inside-car*.mp3','outside-car*.mp3']:
+for pattern in ['dyno/*.zip','engines/bmw-e30/*.mp3','skid.mp3','turbo-spool.mp3','bov-*.mp3','inside-car*.mp3','outside-car*.mp3']:
     for f in (game/'src/audio/clips').glob(pattern):add(str(f.relative_to(game)),f)
 index=index.replace(im[0],'<base href="'+root+'">').replace('<link rel="stylesheet" href="src/raceMenu.css">','<style>'+(game/'src/raceMenu.css').read_text()+'</style>')
 index=index[:index.index('<script type="text/x-server-plugin">')]

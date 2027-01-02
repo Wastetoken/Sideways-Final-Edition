@@ -148,13 +148,45 @@ export async function removeBanks(){
   }
   session.clear();
 }
+
+// Each packaged bank is one same-origin request. Keep the compressed data for
+// the last selection so starting a race after a preview doesn't fetch it twice.
+export const bundled = new Set(catalog.map(run=>run.key));
+let lastBank;
+async function fetchBank(run) {
+  const url=new URL('./clips/dyno/'+run.key+'.zip',import.meta.url);
+  const [response,{unzipSync}]=await Promise.all([fetch(url),import('../../vendor/fflate.js')]);
+  if(!response.ok) throw Error('HTTP '+response.status);
+  const files=unzipSync(new Uint8Array(await response.arrayBuffer()));
+  const clips={};
+  for(const [name,data] of Object.entries(files)){
+    if(/^(idle|limiter|(on|off)_\d{3,5})\.mp3$/.test(name))
+      clips[name.slice(0,-4)]=new Blob([data],{type:'audio/mpeg'});
+  }
+  return {run,clips};
+}
+function packagedBank(key){
+  if(lastBank?.key!==key){
+    const request=fetchBank(catalog.find(run=>run.key===key));
+    lastBank={key,request};
+    request.catch(()=>{if(lastBank?.request===request) lastBank=null;});
+  }
+  return lastBank.request;
+}
+
 export async function loadDynoEngine(ctx,id,upgraded,redline,active) {
   for(const key of bankKeys(id,upgraded)){
     if(!active()) break;
     const bank=session.get(key)??await transact('readonly',store=>store.get(key)).catch(()=>null);
-    if(!bank) continue;
-    const decoded=await decodeBank(ctx,bank,redline,active);
-    if(decoded)return decoded.engine;
+    if(bank){
+      const decoded=await decodeBank(ctx,bank,redline,active);
+      if(decoded)return decoded.engine;
+    }
+    if(!active() || !bundled.has(key)) continue;
+    try{
+      const decoded=await decodeBank(ctx,await packagedBank(key),redline,active);
+      if(decoded)return decoded.engine;
+    }catch(err){console.warn('[Dyno] Unavailable bank',key,err);}
   }
   return null;
 }

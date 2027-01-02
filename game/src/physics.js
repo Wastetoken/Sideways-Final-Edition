@@ -2,7 +2,7 @@ import * as road95 from './ground95.js';
 // Rapier chassis in SI units. Suspension, tire contact and aerodynamic drag
 // produce all free-driving motion. The driver always commands steering direction.
 // The public car fields retain the game's world-unit / fixed-step convention.
-export const BUILD = '66.2';
+export const BUILD = '66.3';
 
 export const IDLE_RPM = 1100;
 export const REDLINE_RPM = 7500;

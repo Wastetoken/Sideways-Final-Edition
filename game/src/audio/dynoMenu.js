@@ -3,7 +3,7 @@ import {REDLINE_RPM, IDLE_RPM} from '../physics.js';
 import {turboLevel, CAR_NAMES} from '../progression.js';
 import {getBus, resumeBus} from './audioBus.js';
 import {EngineVoice} from './engineVoice.js';
-import {bankKeys, catalog, collectBanks, decodeBank, loadDynoEngine, removeBanks, saveBanks, storedKeys} from './dynoBanks.js';
+import {bundled, bankKeys, catalog, collectBanks, decodeBank, loadDynoEngine, removeBanks, saveBanks, storedKeys} from './dynoBanks.js';
 
 export function bindDynoMenu(audio, selected){
   const el=id=>document.getElementById(id);
@@ -47,7 +47,8 @@ export function bindDynoMenu(audio, selected){
     tick();
   }
   async function refresh(){
-    const keys=await storedKeys();
+    const imported=await storedKeys();
+    const keys=new Set([...bundled,...imported]);
     const id=selected(), picks=bankKeys(id,turboLevel(id));
     const selectedBank=picks.find(k=>keys.has(k));
     el('dynoCurrent').textContent=CAR_NAMES[id]+'  /  '+(catalog.find(r=>r.key===selectedBank)?.label||'Built-in audio');
@@ -58,9 +59,9 @@ export function bindDynoMenu(audio, selected){
       btn.type='button';btn.textContent='Listen';btn.disabled=busy;
       btn.setAttribute('aria-label','Preview '+run.label);
       btn.onclick=()=>listen(run,btn).catch(e=>{stop();status.textContent=e.message;});
-      row.append(run.label,btn);list.append(row);
+      row.append(run.label+(imported.has(run.key)?' · Imported':''),btn);list.append(row);
     }
-    clear.hidden=!keys.size;
+    clear.hidden=!imported.size;
     clear.disabled=choose.disabled=busy;
   }
   async function change(task){

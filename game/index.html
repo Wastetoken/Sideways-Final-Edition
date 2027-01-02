@@ -571,7 +571,7 @@ input[type=range]{ accent-color:var(--accent); }
 <dialog id="dyno" aria-labelledby="dynoTitle">
   <header><h2 id="dynoTitle">Engine audio</h2><button id="dynoDone" class="btn small">Done</button></header>
   <strong id="dynoCurrent"></strong>
-  <p>Choose Dyno Banks.zip with its original engine folders. Recordings stay in this browser. Turbo upgrades use FBO recordings when available. With only one bank, the car uses it for every build.</p>
+  <p>Engine recordings load automatically. Turbo upgrades use FBO when available. Import a Dyno Banks ZIP to override matching sounds in this browser.</p>
   <input id="dynoFile" type="file" accept=".zip,application/zip" multiple hidden>
   <div class="row"><button id="dynoChoose" class="btn primary">Import ZIP</button><button id="dynoClear" class="btn small" hidden>Remove imports</button></div>
   <p id="dynoStatus" role="status"></p>
