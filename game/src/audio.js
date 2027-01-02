@@ -1,4 +1,6 @@
 import { turboLevel } from './progression.js';
+import { REDLINE_RPM } from './physics.js';
+import { loadDynoEngine } from './audio/dynoBanks.js';
 // Cars share the available recorded engine banks. The vehicle supplies
 // the pitch, load and limiter signal to the on/off throttle crossfades.
 // Short UI stingers (score events) are the only synthesized sounds, and
@@ -64,7 +66,7 @@ export class GameAudio {
   ensureOnboard(){
     if(!this.onboard && this.ctx){try{this.onboard=new OnboardAudio(getBus(),name=>this.clip(name));}catch(err){console.error('[Onboard audio initialization]',err);}}
   }
-  diagnostics(){return {context:this.ctx?.state||'not initialized',audible:this.audible,muted:this.muted,...(this.onboard?.diagnostics()||{}),spatial:this.car?.spatial?.state||null};}
+  diagnostics(){return {bank:this.car?.engine.label||'Built-in',context:this.ctx?.state||'not initialized',audible:this.audible,muted:this.muted,...(this.onboard?.diagnostics()||{}),spatial:this.car?.spatial?.state||null};}
   async clip(name) {
     // fetch + decode once, then cache. Concurrent callers share the promise.
     // Engine and effect clips can be MP3 or WAV; the name carries the format.
@@ -78,7 +80,7 @@ export class GameAudio {
     })();
     try{return await this._clipP[name];}catch(err){delete this._clipP[name];throw err;}
   }
-  // Each car uses the owner's own recorded on/off throttle RPM sweep.
+  // Built-in fallback when no matching local dyno recording is available.
   engineSetFor(id) {
     switch (id) {
       case 'cheby': return recordedEngineSet('chevelle', 'engchev',
@@ -100,30 +102,22 @@ export class GameAudio {
     if (!this.ctx) return;
     try {
       const set = this.engineSetFor(id);
-      // Per-car recorded RPM sweeps: every clip preloaded + decoded before the engine
-      // starts; a clip that fails to load is skipped, the limiter too.
-      const skidP = this.clip('skid.mp3');
-      const bovPs = [this.clip('bov-1.mp3'), this.clip('bov-2.mp3')];
+      const active=()=>my===this.carGen && this.ready;
       if (set.clips) {
-        const bufs = await Promise.all(
-          set.clips.map((n) => this.clip(n).catch(() => null)));
-        let lim = null;
-        try { lim = set.limiter ? await this.clip(set.limiter) : null; }
-        catch { lim = null; }
-        const [s, b1, b2] = await Promise.all([skidP, ...bovPs]);
-        if (my !== this.carGen || !this.ready) return;
-        const prev = this.car;
-        const bovs = [b1, b2].filter(Boolean);
-        const points = [];
-        set.clips.forEach((n, i) => { if (bufs[i]) points.push({ name: n, buf: bufs[i] }); });
-        this.car = new CarAudio({
-          engine: {
-            points,
-            limiter: lim ? { buf: lim, vol: set.limiterVol } : null,
-            vol: set.vol,
-          },
-          squeal: s, bov: bovs.length > 1 ? bovs : bovs[0],
-        });
+        const effects=Promise.all(['skid.mp3','bov-1.mp3','bov-2.mp3'].map(n=>this.clip(n).catch(()=>null)));
+        let engine=await loadDynoEngine(this.ctx,id,turboLevel(id)>0,REDLINE_RPM,active)
+          .catch(err=>{console.warn('[Dyno] Using built-in engine',err);return null;});
+        if (!active()) return;
+        if (!engine) {
+          const buffers=await Promise.all(set.clips.map(n=>this.clip(n).catch(()=>null)));
+          const points=set.clips.flatMap((name,i)=>buffers[i]?[{name,buf:buffers[i]}]:[]);
+          const lim=set.limiter && await this.clip(set.limiter).catch(()=>null);
+          engine={points,limiter:lim?{buf:lim,vol:set.limiterVol}:null,vol:set.vol};
+        }
+        const [s,...bovs]=await effects;
+        if (!active()) return;
+        const prev=this.car;
+        this.car=new CarAudio({engine,squeal:s,bov:bovs.filter(Boolean)});
         this.car.setAudible(this.driveAudible());
         if (prev) prev.dispose();
         return;
@@ -153,7 +147,7 @@ export class GameAudio {
       });
       this.car.setAudible(this.driveAudible());
       if (prev) prev.dispose();
-    } catch { /* voices stay silent; stingers still work */ }
+    } catch (error) { console.warn('[Sideways] Could not load car audio',id,error); }
   }
   driveAudible() {
     return this.audible && (typeof document === 'undefined' || !document.hidden);

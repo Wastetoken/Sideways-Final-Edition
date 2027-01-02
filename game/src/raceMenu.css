@@ -297,3 +297,18 @@ body:has(#onlinePill:not(.on)) :is(#chatFab,#onlinePill){display:none}
 #steerScale::after{content:"";position:absolute;top:-2px;height:7px;width:3px;left:var(--rack,50%);transform:translateX(-50%);background:#fff}
 #steerAngle{min-width:5ch;text-align:right;color:white}
 @media(max-width:700px),(max-height:500px){#steerRack{font-size:8px;gap:4px}#steerRack span:first-child{display:none}}
+
+#gTools #dynoMenu{grid-column:1/-1}
+#dyno{margin:auto;width:min(520px,94vw);max-height:88dvh;overflow:auto;color:#edf1f6;background:#10141b;border:0;border-top:4px solid var(--fire);padding:clamp(15px,3vw,26px);font:14px/1.45 system-ui}
+#dyno::backdrop{background:#04070bca}
+#dyno header,#dynoList li{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#dyno h2{font:italic 30px var(--display);text-transform:uppercase;margin:0}
+#dynoCurrent{display:block;font:700 13px var(--mono);color:#ff895e;margin-top:16px}
+#dyno p{color:#c2ccd9;margin:12px 0 18px}
+#dyno button{font:700 12px var(--mono);background:#29303c;color:white;border:0;box-shadow:none;border-radius:0;padding:11px 15px;cursor:pointer;text-transform:uppercase}
+#dyno button:hover,#dyno .primary{background:var(--fire)}
+#dyno button:disabled{opacity:.5;cursor:wait}
+#dynoList{list-style:none;margin:0;padding:0}
+#dynoList li{border-top:1px solid #303743;padding:7px 0;font:600 12px var(--mono)}
+#dynoList .active{color:#ff895e}
+#dynoStatus:empty{margin:0}

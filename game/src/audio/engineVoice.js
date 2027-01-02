@@ -61,12 +61,7 @@ function eqPow(x) {
   return [Math.cos(t * 0.5 * Math.PI), Math.cos((1 - t) * 0.5 * Math.PI)];
 }
 
-// ---- multi-point RPM sweep (S63B44): N on/off clips across the rev range.
-// The RPM map is derived by parsing clip filenames (…_on_4097.mp3) — there
-// is no hardcoded point list. The loader manifest (audio.js) is the only
-// place that names files (static hosting has no directory listing to scan),
-// and every file that decodes successfully joins the map, so adding or
-// removing clips only touches that manifest.
+// Both built-in and imported banks use the same on/off RPM layer names.
 const SWEEP_NAME_RE = /_(on|off)_(\d+)\.mp3$/i;
 const SWEEP_TC = 0.07; // smoother RPM/load transitions without a hard layer handoff
 const SWEEP_RATE_MIN = 0.25, SWEEP_RATE_MAX = 4; // ear-safety on playbackRate
@@ -87,7 +82,8 @@ export class EngineVoice {
   // voices: { on_low: {buf, rpm, vol}, off_low, on_high, off_high }
   // limiter: {buf, vol} | null. band: [lo, hi] rpm. limiterRange: [in, full].
   // ...or sweep mode: { points: [{name, buf}], limiter, vol }.
-  constructor({ voices, limiter, band, limiterRange, points, vol }) {
+  constructor({ voices, limiter, band, limiterRange, points, vol, idle, label }) {
+    this.label = label;
     const b = getBus();
     this.ctx = b.ctx;
     // Single sum output, same shape as before.
@@ -117,19 +113,19 @@ export class EngineVoice {
       }
       this.axis.on.sort((a, b) => a - b);
       this.axis.off.sort((a, b) => a - b);
-      this.limV = null;
-      this.limVol = 0.5;
-      if (limiter && limiter.buf) {
+      const extraLoop = buf => {
+        if (!buf) return null;
         const src = b.ctx.createBufferSource();
-        src.buffer = peakNormalize(seamlessLoop(b.ctx, limiter.buf, 0.02));
+        src.buffer = peakNormalize(seamlessLoop(b.ctx, buf, 0.02));
         src.loop = true;
         const g = b.ctx.createGain();
         g.gain.value = 0;
-        src.connect(g);
-        g.connect(this.out);
-        this.limV = { src, g };
-        this.limVol = limiter.vol == null ? 0.5 : limiter.vol;
-      }
+        src.connect(g).connect(this.out);
+        return {src,g};
+      };
+      this.idleV = extraLoop(idle);
+      this.limV = extraLoop(limiter?.buf);
+      this.limVol = limiter?.vol ?? .5;
       this.started = false;
       return;
     }
@@ -170,8 +166,9 @@ export class EngineVoice {
       for (const layers of Object.values(this.layers)) {
         for (const layer of layers) layer.src.start(t0);
       }
-      if (this.limV) this.limV.src.start(t0);
-      this._updateSweep(this.axis.off[0] || 1000, 0, t0);
+      this.limV?.src.start(t0);
+      this.idleV?.src.start(t0);
+      this._updateSweep(IDLE_RPM, 0, t0);
       return;
     }
     for (const k of Object.keys(this.voices)) {
@@ -199,7 +196,7 @@ export class EngineVoice {
     const [offW, onW] = eqPow(th);
     // Only the driveline can signal an ignition cut. Coasting at high
     // RPM and crossing a recording's upper anchor are both normal.
-    const limT = limiting ? 1 : 0;
+    const limT = limiting && this.limV ? 1 : 0;
     if (this.limV) {
       try { this.limV.g.gain.setTargetAtTime(limT * this.limVol, t, 0.05); } catch {}
     }
@@ -208,7 +205,15 @@ export class EngineVoice {
     const rev = Math.min(1, Math.max(0, (r-IDLE_RPM)/(REDLINE_RPM-IDLE_RPM)));
     const level = (.32 + .4 * rev + .28 * th) * (1 - .45 * limT);
     this._setPair('on', bracket(this.axis.on, r), onW * level, r, t);
-    this._setPair('off', bracket(this.axis.off, r), offW * level, r, t);
+    // An idle recording is its own transport, not a zero-RPM sweep point.
+    // Blend it out on a blip or as the crank leaves idle.
+    let coast=offW;
+    if (this.idleV) {
+      const [idleWeight, movingWeight]=eqPow(Math.max((r-IDLE_RPM)/500,th*2));
+      this.idleV.g.gain.setTargetAtTime(idleWeight*offW*level*this.vol,t,SWEEP_TC);
+      coast*=movingWeight;
+    }
+    this._setPair('off', bracket(this.axis.off, r), coast * level, r, t);
   }
   update({ rpm, throttle, limiting }) {
     if (!this.started) return;
@@ -253,7 +258,8 @@ export class EngineVoice {
             layer.src.stop(t + 0.15);
           }
         }
-        if (this.limV) { try { this.limV.src.stop(t + 0.15); } catch {} }
+        this.idleV?.src.stop(t + 0.15);
+        this.limV?.src.stop(t + 0.15);
         return;
       }
       for (const k of Object.keys(this.voices)) {

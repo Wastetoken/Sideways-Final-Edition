@@ -5,6 +5,7 @@ import { rounds, modes, amount, runValue } from './championship.js';
 let raceMenu;
 /* warehouse-v5 */
 import { Game } from './game.js';
+import { bindDynoMenu } from './audio/dynoMenu.js';
 import { GameAudio } from './audio.js';
 import { BUILD, DRIFT_DEFAULTS, REDLINE_RPM, setupValues, ensureRapier, setGroundSampler, setGroundSamplerEx, setGroundScale, setWorldScale, getBodyState, getPhysicsBackend } from './physics.js';
 import { defaultTrack, DEFAULT_IDS } from './tracks.js';
@@ -1272,6 +1273,7 @@ async function boot() {
     return;
   }
    bindGame();
+   bindDynoMenu(audio,()=>settings.car);
    buildTuneUI();
    buildLightUI();
    applyTune();

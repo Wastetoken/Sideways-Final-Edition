@@ -1,4 +1,4 @@
-function unzip(file){
+export function unzip(file){
  return new Promise((resolve,reject)=>{
   const w=new Worker(new URL('./unpack.js',import.meta.url),{type:'module'});
   w.onmessage=({data})=>{w.terminate();data.error?reject(Error(data.error)):resolve(data.parts)};

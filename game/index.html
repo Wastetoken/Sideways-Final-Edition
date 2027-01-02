@@ -435,6 +435,7 @@ input[type=range]{ accent-color:var(--accent); }
     <div id="gTools" hidden>
       <button id="tuneMenuBtn" class="btn small">TUNE CAR</button>
       <button id="howBtn" class="btn small" title="Controls and scoring">HOW TO PLAY</button>
+      <button id="dynoMenu" class="btn small">ENGINE AUDIO</button>
       <button id="muteBtnM" class="btn small" title="mute">MUTE</button>
       <button id="musicPrevBtn" class="btn small" title="previous track">PREV</button>
       <button id="musicToggleBtn" class="btn small" title="pause / play music">PAUSE</button>
@@ -510,6 +511,7 @@ input[type=range]{ accent-color:var(--accent); }
    <div id="musicLabel" class="dim" style="font-size:11px"></div>
    <label class="dim">track <input id="musicVolRange" type="range" min="0" max="100" step="1" value="27"><span id="musicVolVal">27%</span></label>
    <label class="dim">game <input id="sfxVolRange" type="range" min="0" max="100" step="1" value="6"><span id="sfxVolVal">6%</span></label>
+   <button id="dynoPause" class="btn small">ENGINE AUDIO</button>
    <button id="tuneBtn" class="btn small">CAR TUNE</button>
     <button id="lightBtn" class="btn small">LIGHTS</button>
     <output id="driveStats" hidden title="Measured on this device. P95 is the slowest frame time among the fastest 95% of recent frames. Simulation shows time advanced relative to real time." style="font:11px/1.7 var(--mono);white-space:pre-line;color:#cbd6e0"></output>
@@ -565,6 +567,16 @@ input[type=range]{ accent-color:var(--accent); }
     <div class="row" style="margin-top:12px"><button id="missionRestart" class="btn primary">↻ Replay</button><button id="missionNext" class="btn primary" hidden>Next →</button><button id="missionMenu" class="btn ghost">← Garage</button></div>
   </div></div>
 </div>
+
+<dialog id="dyno" aria-labelledby="dynoTitle">
+  <header><h2 id="dynoTitle">Engine audio</h2><button id="dynoDone" class="btn small">Done</button></header>
+  <strong id="dynoCurrent"></strong>
+  <p>Choose Dyno Banks.zip with its original engine folders. Recordings stay in this browser. Turbo upgrades use FBO recordings when available. With only one bank, the car uses it for every build.</p>
+  <input id="dynoFile" type="file" accept=".zip,application/zip" multiple hidden>
+  <div class="row"><button id="dynoChoose" class="btn primary">Import ZIP</button><button id="dynoClear" class="btn small" hidden>Remove imports</button></div>
+  <p id="dynoStatus" role="status"></p>
+  <ul id="dynoList" aria-label="Imported recordings"></ul>
+</dialog>
 
 <div id="tuneModal" class="modal" hidden><div class="card">
   <div class="tuneHeader">
