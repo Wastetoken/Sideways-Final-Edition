@@ -6,6 +6,9 @@ const K = {
   last: 'sd_last_v1',
 };
 
+// Independent of BUILD so ordinary updates keep edits made in Car Tune.
+const TUNE_REVISION = 1;
+
 export const store = {
   loadTracks() {
     try { return JSON.parse(localStorage.getItem(K.tracks) || '{}'); } catch { return {}; }
@@ -21,7 +24,20 @@ export const store = {
     try { localStorage.setItem(K.tracks, JSON.stringify(all)); } catch {}
   },
   loadSettings() {
-    try { return JSON.parse(localStorage.getItem(K.settings) || '{}'); } catch { return {}; }
+    let s;
+    try { s = JSON.parse(localStorage.getItem(K.settings)); } catch {}
+    if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
+    if (!s.tune || typeof s.tune !== 'object' || Array.isArray(s.tune)) s.tune = {};
+    if (!Number.isInteger(s.tuneRevision) || s.tuneRevision < TUNE_REVISION) {
+      // Empty overrides use DRIFT_DEFAULTS, just like Reset adjustments.
+      s.tuneRevision = TUNE_REVISION;
+      if (Object.keys(s.tune).length) {
+        s.previousTune = s.tune;
+        s.tune = {};
+        this.saveSettings(s);
+      }
+    }
+    return s;
   },
   saveSettings(s) { try { localStorage.setItem(K.settings, JSON.stringify(s)); } catch {} },
   loadBoard() {
