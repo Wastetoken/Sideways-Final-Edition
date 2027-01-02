@@ -946,6 +946,7 @@ export class Game {
       simRate:1000*ticks/(60*elapsed)};
   }
   resetCar(recover = false) {
+    this.recorder?.stop('reset');
     this.edges.length=0;
     this.sparkContact = null;
     this.nextSparkStep = 0;
@@ -1043,7 +1044,7 @@ export class Game {
     this.raf = requestAnimationFrame(this._loop);
     // resetCar seeded both completed render snapshots above.
   }
-  stop() { this.running = false; cancelAnimationFrame(this.raf); this.audio?.stopEnvironment?.(); }
+  stop() { this.recorder?.stop('exit'); this.running = false; cancelAnimationFrame(this.raf); this.audio?.stopEnvironment?.(); }
   setPaused(p) { this.clearControls();this.paused = p; if (p) this.audio?.stopEnvironment?.(); else this.last = performance.now(); }
   sampleRoad(x, y) {
     if(this.track?.local)return this.track.edge(x,y)<=0;
@@ -1172,6 +1173,7 @@ export class Game {
       // Use the same contact patches for clipping points and skid marks.
       const rear=this.zones?.length ? rearWheelEffectPoints(this.car) : null;
       const snap = this.score.update(this.car, this.zones, this.onRoadCache, !!inp.up, rear);
+      if (this.recorder?.active) this.recorder.sample(inp,impact,bump,snap.events);
       countSkill(this,snap,impact);
       for (const e of snap.events) {
         this.pushFeed(e);

@@ -2,7 +2,7 @@ import * as road95 from './ground95.js';
 // Rapier chassis in SI units. Suspension, tire contact and aerodynamic drag
 // produce all free-driving motion. The driver always commands steering direction.
 // The public car fields retain the game's world-unit / fixed-step convention.
-export const BUILD = '66.4';
+export const BUILD = '66.5';
 
 export const IDLE_RPM = 1100;
 export const REDLINE_RPM = 7500;
@@ -179,6 +179,7 @@ export function setWheelRadiusM(r,hubs) {
   const v = Number(r);
   if (Number.isFinite(v) && v > 0.15 && v < 0.9) _wheelRadiusM = v;
 }
+export function axleOffsetsM() { return [mounts[0].z, mounts[2].z]; }
 export function getWheelRadiusM() { return _wheelRadiusM; }
 // Rear axle hardpoints are in metres, with +X right and +Z rear.
 // The renderer supplies measured wheel hubs when a model is installed.

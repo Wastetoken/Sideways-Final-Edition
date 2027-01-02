@@ -512,6 +512,7 @@ input[type=range]{ accent-color:var(--accent); }
    <label class="dim">track <input id="musicVolRange" type="range" min="0" max="100" step="1" value="27"><span id="musicVolVal">27%</span></label>
    <label class="dim">game <input id="sfxVolRange" type="range" min="0" max="100" step="1" value="6"><span id="sfxVolVal">6%</span></label>
    <button id="dynoPause" class="btn small">ENGINE AUDIO</button>
+   <button id="recOpen" class="btn small" hidden>DRIFT RECORDER</button>
    <button id="tuneBtn" class="btn small">CAR TUNE</button>
     <button id="lightBtn" class="btn small">LIGHTS</button>
     <output id="driveStats" hidden title="Measured on this device. P95 is the slowest frame time among the fastest 95% of recent frames. Simulation shows time advanced relative to real time." style="font:11px/1.7 var(--mono);white-space:pre-line;color:#cbd6e0"></output>
@@ -578,6 +579,21 @@ input[type=range]{ accent-color:var(--accent); }
   <ul id="dynoList" aria-label="Imported recordings"></ul>
 </dialog>
 
+<output hidden id="recHud"></output>
+<dialog id="recDialog" aria-labelledby="recTitle">
+  <header><h2 id="recTitle">Drift recorder</h2><button id="recClose">Close</button></header>
+  <div class="recActions"><button id="recToggle">Record here</button><button id="recExport">Export run</button><button id="recAll">Export circuit</button><button id="recDelete">Delete run</button></div>
+  <p id="recStatus" role="status"></p>
+  <div class="recActions">
+    <label>Run <select id="recRun"></select></label>
+    <label>Compare <select id="recCompare"></select></label>
+    <label>Highlights <select id="recBest"></select></label>
+  </div>
+  <canvas id="recPlot" width="1440" height="720" aria-label="Trajectory map. Select a position to seek."></canvas>
+  <div class="recActions"><button id="recPlay">Play</button><input type="range" id="recSeek" min="0" value="0" aria-label="Replay time"><label><input type="checkbox" id="recHeat"> Rear placement</label></div>
+  <p id="recRead"></p><p id="recInfo"></p>
+  <small>Green drift · Red incident · Blue comparison · Gold gate · Click the line to seek</small>
+</dialog>
 <div id="tuneModal" class="modal" hidden><div class="card">
   <div class="tuneHeader">
     <h2>Car tune</h2>

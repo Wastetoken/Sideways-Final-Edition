@@ -1,3 +1,4 @@
+import { bindRecorder } from './recorderUI.js';
 import {launch as CARS} from './roster.js';
 import { applyBuild, finishRun } from './progression.js';
 import { createRaceMenu } from './raceMenu.js';
@@ -86,6 +87,7 @@ function applyTune() {
   if (!game) return;
   Object.assign(game.params, DRIFT_DEFAULTS);
   for (const d of TUNE_DEFS) game.params[d.key] = tuneVal(d);
+  if (game.recorder?.active) game.recorder.checkSetup();
   applyBuild(game.params,settings.car);
   Object.assign(game.params, { zoom: settings.zoom });
   game.params.weatherWetness = weatherProfile(currentWeather()).wetness;
@@ -410,6 +412,7 @@ function syncWeatherBtn() {
   b.classList.toggle('on', currentWeather() === 'rain' || currentWeather() === 'storm');
 }
 function setWeather(mode) {
+  game?.recorder?.stop('weather changed');
 
   demoWeather = null;
   settings.weather = ['clear', 'damp', 'rain', 'storm'].includes(mode) ? mode : 'clear';
@@ -804,6 +807,7 @@ function bindGame() {
 
   game = new Game($('gameCanvas'), null, sheetImg, sprites, carImg, audio);
   window.__game = game;
+  bindRecorder(game,()=>settings.car,currentWeather);
   window.__audio = audio; // console debug handle (voices, gains)
     window.__phys = { backend: getPhysicsBackend, ground: setGroundSampler, groundEx: setGroundSamplerEx, body: getBodyState };
   for (const [url, img] of Object.entries(ART)) if (img.naturalWidth) game.addArt(url, img);
@@ -1373,6 +1377,7 @@ async function boot() {
     if (audio) audio.setRunning(!p);
     $('pauseBtn').textContent = p ? '▶ Resume' : '⏸ Pause';
     $('pausePanel').hidden = !p;
+    $('recOpen').hidden = !game.recorder.available();
     if(p){
       const stats=game.frameStats();
       const panel=$('driveStats');
@@ -1747,6 +1752,7 @@ async function boot() {
   // keyboard driving
   const keymap = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', KeyX:'clutch' };
   window.addEventListener('keydown', e => {
+    if ($('recDialog').open) return;
     if (body.dataset.screen !== 'game' || !game || !game.running || game.finished || driveBusy) return;
     // Typing in chat / save-name must never drive the car (same menu rule as
     // the showroom: fields win, Escape drops focus). Keyup below still clears
